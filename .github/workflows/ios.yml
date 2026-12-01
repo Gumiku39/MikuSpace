@@ -1,0 +1,29 @@
+name: Build Miku Space
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core tests
+        run: swift test
+      - name: Build and test on iPhone and iPad simulators
+        run: bash Scripts/test-simulators.sh
+      - name: Package unsigned device build
+        run: bash Scripts/package-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MikuSpace-unsigned
+          path: artifacts/MikuSpace.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Simulator-test-results
+          path: build/*.xcresult
+          if-no-files-found: ignore

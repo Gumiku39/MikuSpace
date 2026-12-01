@@ -1,0 +1,130 @@
+import Foundation
+import Observation
+import UIKit
+
+private actor SpacePersistence {
+    let file: SnapshotFile
+
+    init(directory: URL) {
+        file = SnapshotFile(directory: directory)
+    }
+
+    func load() throws -> Snapshot? { try file.load() }
+    func recoveryPoint() throws -> Snapshot? { try file.recoveryPoint() }
+    func save(_ data: SpaceData) throws { try file.save(data) }
+
+    func restore(_ incoming: Snapshot, current: SpaceData?) throws {
+        try file.restore(incoming, replacing: current)
+    }
+}
+
+@MainActor
+@Observable
+final class SpaceStore {
+    private(set) var data = SpaceData.fresh()
+    private(set) var hasLoaded = false
+    private(set) var loadFailed = false
+    private(set) var isWriting = false
+    var message: String?
+
+    @ObservationIgnored private let persistence: SpacePersistence
+    @ObservationIgnored let notifications = SpaceNotifications()
+
+    init(directory: URL) {
+        persistence = SpacePersistence(directory: directory)
+    }
+
+    func load() async {
+        guard !hasLoaded else { return }
+        do {
+            if let snapshot = try await persistence.load() {
+                data = snapshot.data
+            }
+            notifications.update(from: data)
+        } catch {
+            loadFailed = true
+            message = "无法读取数据。你可以在设置中导入备份恢复。"
+        }
+        hasLoaded = true
+    }
+
+    @discardableResult
+    func change(_ mutation: (inout SpaceData) throws -> Void) async -> Bool {
+        guard hasLoaded, !loadFailed, !isWriting else { return false }
+        isWriting = true
+        defer { isWriting = false }
+        var candidate = data
+        do {
+            try mutation(&candidate)
+            try await persistence.save(candidate)
+            let remindersChanged = candidate.todos != data.todos || candidate.countdowns != data.countdowns
+            data = candidate
+            if remindersChanged { notifications.update(from: candidate) }
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func restore(_ snapshot: Snapshot) async -> Bool {
+        guard hasLoaded, !isWriting else { return false }
+        isWriting = true
+        defer { isWriting = false }
+        do {
+            try await persistence.restore(snapshot, current: loadFailed ? nil : data)
+            data = snapshot.data
+            loadFailed = false
+            notifications.update(from: data)
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    func report(_ error: Error) {
+        message = error.localizedDescription
+    }
+
+    func recoveryPoint() async throws -> Snapshot? {
+        try await persistence.recoveryPoint()
+    }
+
+    func toggle(_ todo: Todo) async {
+        let saved = await change { data in
+            guard let index = data.todos.firstIndex(where: { $0.id == todo.id }) else { return }
+            data.todos[index].completedAt = data.todos[index].completedAt == nil ? .now : nil
+        }
+        if saved { UISelectionFeedbackGenerator().selectionChanged() }
+    }
+
+    func postpone(_ todo: Todo) async {
+        let calendar = Calendar.current
+        guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: .now) else { return }
+        await change { data in
+            guard let index = data.todos.firstIndex(where: { $0.id == todo.id }) else { return }
+            let newDate = calendar.startOfDay(for: tomorrow)
+            data.todos[index].dueDate = newDate
+            if let reminder = data.todos[index].reminderAt {
+                let clock = calendar.dateComponents([.hour, .minute], from: reminder)
+                if let originalDue = todo.dueDate {
+                    let offset = calendar.dateComponents(
+                        [.day], from: calendar.startOfDay(for: originalDue),
+                        to: calendar.startOfDay(for: reminder)
+                    ).day ?? 0
+                    let shifted = calendar.date(byAdding: .day, value: offset, to: newDate) ?? newDate
+                    let withTime = calendar.date(
+                        bySettingHour: clock.hour ?? 9, minute: clock.minute ?? 0, second: 0, of: shifted
+                    )
+                    data.todos[index].reminderAt = withTime.flatMap { $0 > .now ? $0 : nil }
+                } else {
+                    data.todos[index].reminderAt = calendar.date(
+                        bySettingHour: clock.hour ?? 9, minute: clock.minute ?? 0, second: 0, of: newDate
+                    )
+                }
+            }
+        }
+    }
+}
