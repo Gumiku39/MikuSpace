@@ -10,7 +10,7 @@ mkdir -p "$stage/Payload"
 app=build/Device/Build/Products/Release-iphoneos/MikuSpace.app
 /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist"
 test "$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$app/Info.plist")" = iphoneos
-lipo -verify_arch arm64 "$app/MikuSpace"
+lipo "$app/MikuSpace" -verify_arch arm64
 ditto "$app" "$stage/Payload/MikuSpace.app"
 ditto -c -k --norsrc --keepParent "$stage/Payload" artifacts/MikuSpace.ipa
 unzip -tq artifacts/MikuSpace.ipa
