@@ -45,10 +45,14 @@ extension SpaceData {
             }
         }
         let names = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0.name) })
-        let categoryTotals = groups.map { id, amount in
-            CategoryTotal(id: id, title: id.flatMap { names[$0] } ?? "未分类", cents: amount)
-        }.sorted { lhs, rhs in
-            lhs.cents == rhs.cents ? lhs.title < rhs.title : lhs.cents > rhs.cents
+        var categoryTotals: [CategoryTotal] = []
+        for (categoryID, cents) in groups {
+            let title = categoryID.flatMap { names[$0] } ?? "未分类"
+            categoryTotals.append(CategoryTotal(id: categoryID, title: title, cents: cents))
+        }
+        categoryTotals.sort { left, right in
+            if left.cents != right.cents { return left.cents > right.cents }
+            return left.title < right.title
         }
         return MonthlyReport(
             records: records,
