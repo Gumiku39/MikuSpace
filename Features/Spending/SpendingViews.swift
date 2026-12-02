@@ -13,36 +13,38 @@ struct SpendingHomeSection: View {
         let categoryNames = Dictionary(uniqueKeysWithValues: store.data.categories.map { ($0.id, $0.name) })
         VStack(alignment: .leading, spacing: 12) {
             HomeSectionHeader(title: "本月消费") {
-                HStack(spacing: 14) {
+                HStack(spacing: 8) {
                     Button("订阅", systemImage: "repeat", action: subscriptions)
                         .labelStyle(.titleAndIcon)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .frame(minHeight: 44)
-                        .buttonStyle(.plain)
+                        .buttonStyle(HomeActionButtonStyle())
                         .accessibilityLabel("订阅续费")
                     ReceiptPhotoButton()
                 }
             }
-            HomeBudgetOverview(report: report, daily: report.dailyBudget(on: now)) {
+            HomeBudgetOverview(report: report, daily: report.dailyBudget(on: now),
+                               ledgerBalance: store.data.ledgerBalanceCents) {
                 editsBudget = true
             }
-            let expenses = report.records.filter { $0.kind == .expense }.prefix(3)
-            ForEach(expenses) { entry in
+            ForEach(report.records.prefix(3)) { entry in
                 Button {
                     editsEntry = entry
                 } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(entry.note.isEmpty ? "支出" : entry.note).font(.body.weight(.medium))
+                            Text(entry.note.isEmpty ? entry.kind.title : entry.note).font(.body.weight(.medium))
                             let category = entry.categoryID.flatMap { categoryNames[$0] } ?? "未分类"
                             Text("\(category) · \(entry.channel.title)").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
-                        Text("−" + Money.display(entry.cents))
+                        Text((entry.kind == .income ? "+" : "−") + Money.display(entry.cents))
                             .font(.body.weight(.medium))
                             .monospacedDigit()
+                            .foregroundStyle(entry.kind == .income ? SpaceStyle.homeAccent : Color.primary)
                             .fixedSize(horizontal: true, vertical: false)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                     }
                     .frame(minHeight: 52)
                     .contentShape(Rectangle())
@@ -51,7 +53,7 @@ struct SpendingHomeSection: View {
                 .accessibilityElement(children: .combine)
             }
             SectionRule()
-            SectionLink(title: "消费明细", action: details)
+            SectionLink(title: "收支明细", action: details)
         }
         .sheet(isPresented: $editsBudget) { NavigationStack { BudgetEditor() } }
         .sheet(item: $editsEntry) { entry in NavigationStack { TransactionEditor(transaction: entry) } }
@@ -59,10 +61,12 @@ struct SpendingHomeSection: View {
 }
 
 private struct HomeBudgetOverview: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var spendingSize: CGFloat = 33
     @ScaledMetric(relativeTo: .title2) private var allowanceSize: CGFloat = 29
     let report: MonthlyReport
     let daily: DailyBudget?
+    let ledgerBalance: Int64
     let editBudget: () -> Void
 
     var body: some View {
@@ -79,6 +83,17 @@ private struct HomeBudgetOverview: View {
                     todayAllowance
                 }
             }
+            SectionRule()
+            LabeledContent("账本余额") {
+                Text(Money.display(ledgerBalance))
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(ledgerBalance < 0 ? .orange : SpaceStyle.homeAccent)
+                    .contentTransition(reduceMotion ? .identity : .numericText(value: Double(ledgerBalance)))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: ledgerBalance)
+                    .accessibilityIdentifier("home-ledger-balance")
+            }
+            .font(.subheadline)
+
             if let budget = report.budgetCents, let remaining = report.remainingCents {
                 SectionRule()
                 budgetProgress(budget: budget, remaining: remaining)
@@ -121,15 +136,12 @@ private struct HomeBudgetOverview: View {
             .accessibilityHint("每日参考 \(Money.display(daily.target))，今日已花 \(Money.display(daily.spent))")
         } else {
             Button("设置月预算", action: editBudget)
-                .font(.subheadline)
-                .foregroundStyle(SpaceStyle.homeAccent)
-                .frame(minHeight: 44)
-                .buttonStyle(.plain)
+                .buttonStyle(HomeActionButtonStyle())
         }
     }
 
     private func budgetProgress(budget: Int64, remaining: Int64) -> some View {
-        let remainingLabel = remaining >= 0 ? "剩余" : "超支"
+        let remainingLabel = remaining >= 0 ? "预算剩余" : "预算超支"
         let balance = "\(remainingLabel) \(Money.display(abs(remaining)))"
         return VStack(alignment: .leading, spacing: 10) {
             ViewThatFits(in: .horizontal) {
@@ -187,9 +199,9 @@ struct BudgetSummary: View {
         Group {
             if let remaining = report.remainingCents {
                 if remaining >= 0 {
-                    Text("剩余 \(Money.display(remaining))")
+                    Text("预算剩余 \(Money.display(remaining))")
                 } else {
-                    Text("超支 \(Money.display(-remaining))").foregroundStyle(.orange)
+                    Text("预算超支 \(Money.display(-remaining))").foregroundStyle(.orange)
                 }
             } else {
                 Text("未设置预算").foregroundStyle(.secondary)
@@ -217,7 +229,8 @@ struct SpendingView: View {
             Section {
                 monthSelector
                 BudgetSummary(report: report)
-                LabeledContent("收入", value: Money.display(report.incomeCents))
+                LabeledContent("当月收入", value: Money.display(report.incomeCents))
+                LabeledContent("账本余额", value: Money.display(store.data.ledgerBalanceCents))
             }
             Section("支出分类") {
                 if report.categoryTotals.isEmpty {
@@ -247,7 +260,7 @@ struct SpendingView: View {
                 }
             }
         }
-        .navigationTitle("消费明细")
+        .navigationTitle("收支明细")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

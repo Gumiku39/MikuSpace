@@ -12,7 +12,7 @@ struct TodaySection: View {
                 Button(action: showAll) {
                     HomeActionLabel(title: "全部", symbol: "chevron.right")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HomeActionButtonStyle())
                 .accessibilityLabel("全部待办")
             }
             let todos = store.data.todayTodos(at: now).prefix(5)

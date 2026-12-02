@@ -2,10 +2,10 @@ import SwiftUI
 
 struct CountdownHomeSection: View {
     @Environment(SpaceStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
     @State private var selected: Countdown?
     let now: Date
-    let showAll: () -> Void
 
     var body: some View {
         let events = store.data.upcomingCountdowns(at: now)
@@ -14,47 +14,38 @@ struct CountdownHomeSection: View {
             HomeSectionHeader(title: "重要倒计时") {
                 if events.count > 1 {
                     Button {
-                        expanded.toggle()
+                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+                            expanded.toggle()
+                        }
                     } label: {
-                        HomeActionLabel(
-                            title: expanded ? "收起" : "共 \(events.count) 项",
-                            symbol: expanded ? "chevron.up" : "chevron.down"
-                        )
+                        HomeActionLabel(title: expanded ? "收起" : "展开", symbol: "chevron.down",
+                                        rotation: .degrees(expanded ? 180 : 0))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(HomeActionButtonStyle())
                     .accessibilityLabel(expanded ? "收起倒计时" : "展开 \(events.count) 项倒计时")
                     .accessibilityIdentifier("home-countdown-expand")
-                } else {
-                    allButton
                 }
             }
             if events.isEmpty {
                 Text("暂无临近事项").foregroundStyle(.secondary).frame(minHeight: 44)
             }
             ForEach(visibleEvents) { event in
-                Button {
-                    selected = event
-                } label: {
-                    HomeCountdownRow(event: event, now: now)
+                VStack(spacing: 10) {
+                    if event.id != events.first?.id { SectionRule() }
+                    Button {
+                        selected = event
+                    } label: {
+                        HomeCountdownRow(event: event, now: now)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("home-countdown-\(event.title)")
                 }
-                .buttonStyle(.plain)
-                if event.id != visibleEvents.last?.id { SectionRule() }
-            }
-            if expanded && events.count > 1 {
-                allButton.frame(maxWidth: .infinity, alignment: .trailing)
+                .transition(.opacity)
             }
         }
         .sheet(item: $selected) { event in
             NavigationStack { CountdownDetail(id: event.id) }
         }
-    }
-
-    private var allButton: some View {
-        Button(action: showAll) {
-            HomeActionLabel(title: "全部", symbol: "chevron.right")
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("全部倒计时")
     }
 }
 
@@ -157,7 +148,7 @@ struct CountdownList: View {
                 Section("已过去") { rows(past, now: now) }
             }
         }
-        .navigationTitle("全部倒计时")
+        .navigationTitle("倒计时记录")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

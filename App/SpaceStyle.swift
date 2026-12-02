@@ -14,32 +14,66 @@ struct HomeSectionHeader<Action: View>: View {
     @ViewBuilder var action: () -> Action
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Text(title)
-                .font(.title3.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-            action().fixedSize(horizontal: true, vertical: false)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) {
+                heading.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                action().fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                heading
+                action()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minHeight: 44)
+    }
+
+    private var heading: some View {
+        Text(title)
+            .font(.title3.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
 struct HomeActionLabel: View {
     let title: String
     let symbol: String
+    var rotation = Angle.zero
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Text(title)
             Image(systemName: symbol)
                 .imageScale(.small)
+                .rotationEffect(rotation)
                 .accessibilityHidden(true)
         }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
+    }
+}
+
+struct HomeActionButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(prominent ? Color.black : Color.primary)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(prominent ? SpaceStyle.homeAccent : SpaceStyle.homeSurface, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(Color.white.opacity(prominent ? 0 : 0.13))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .opacity(isEnabled ? (configuration.isPressed ? 0.76 : 1) : 0.5)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
     }
 }
 
@@ -58,18 +92,10 @@ struct SectionLink: View {
 
     var body: some View {
         Button(action: action) {
-            HStack {
-                Text(title)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .foregroundStyle(.primary)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            HomeActionLabel(title: title, symbol: "chevron.right")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HomeActionButtonStyle())
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 

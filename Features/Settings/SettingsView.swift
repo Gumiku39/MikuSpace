@@ -33,6 +33,8 @@ struct SettingsView: View {
             Section("首页") {
                 NavigationLink("模块排序与显示") { HomeLayoutEditor() }
                     .disabled(store.loadFailed || busy)
+                NavigationLink("首页背景") { HomeBackgroundSettings() }
+                NavigationLink("倒计时记录") { CountdownList() }.disabled(store.loadFailed || busy)
                 LabeledContent("桌面小组件", value: DashboardFile.url != nil ? "可共享数据" : "未获得共享权限")
             }
             Section("消费") {
