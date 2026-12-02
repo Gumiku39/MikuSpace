@@ -25,4 +25,33 @@ final class HomeFlowTests: XCTestCase {
         toggle.tap()
         XCTAssertTrue(toggle.waitForNonExistence(timeout: 5))
     }
+
+    @MainActor
+    func testCountdownExpandsInPlaceAndHasNoSecondListButton() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let suffix = String(UUID().uuidString.prefix(5))
+        let names = (1...3).map { "Event-\(suffix)-\($0)" }
+        for name in names {
+            let add = app.buttons["新增"]
+            XCTAssertTrue(add.waitForExistence(timeout: 8))
+            add.tap()
+            app.buttons["新建倒计时"].tap()
+            let field = app.textFields["countdown-title"]
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            field.tap()
+            field.typeText(name)
+            app.buttons["保存"].tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        }
+
+        let expand = app.buttons["home-countdown-expand"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 8))
+        expand.tap()
+        for name in names {
+            XCTAssertTrue(app.buttons["home-countdown-\(name)"].waitForExistence(timeout: 8))
+        }
+        XCTAssertFalse(app.buttons["全部倒计时"].exists)
+    }
 }

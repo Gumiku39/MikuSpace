@@ -61,7 +61,7 @@ struct HomeView: View {
                     .background(.regularMaterial)
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background { HomeBackground().ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
         .onOpenURL { url in
             guard url.scheme == "mikuspace" else { return }
@@ -173,7 +173,7 @@ struct HomeView: View {
     private func homeSection(_ module: HomeModule, now: Date) -> some View {
         switch module {
         case .todos: TodaySection(now: now) { destination = .tasks }
-        case .countdowns: CountdownHomeSection(now: now) { destination = .countdowns }
+        case .countdowns: CountdownHomeSection(now: now)
         case .spending:
             SpendingHomeSection(now: now, details: { destination = .spending },
                                 subscriptions: { destination = .subscriptions })

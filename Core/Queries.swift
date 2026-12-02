@@ -25,6 +25,12 @@ extension SpaceData {
         return countdowns.filter { $0.targetDate >= start }.sorted { $0.targetDate < $1.targetDate }
     }
 
+    var ledgerBalanceCents: Int64 {
+        transactions.reduce(0) { balance, entry in
+            entry.kind == .income ? balance + entry.cents : balance - entry.cents
+        }
+    }
+
     func monthlyReport(for date: Date, calendar: Calendar = .current) -> MonthlyReport {
         let interval = calendar.dateInterval(of: .month, for: date)
         let records = transactions.filter { record in

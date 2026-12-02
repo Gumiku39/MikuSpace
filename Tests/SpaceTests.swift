@@ -310,4 +310,25 @@ final class SpaceTests: XCTestCase {
         XCTAssertEqual(entries[1].taskCount, 2)
         XCTAssertEqual(entries[1].deadline?.title, "明天提交")
     }
+
+    func testLedgerBalanceIncludesIncomeAcrossMonthsWithoutChangingSpendingCap() {
+        let lastMonth = calendar.date(from: DateComponents(year: 2026, month: 6, day: 30))!
+        let currentMonth = calendar.date(from: DateComponents(year: 2026, month: 7, day: 1))!
+        var data = SpaceData.fresh()
+        data.monthlyBudgetCents = 10_000
+        data.transactions = [
+            LedgerEntry(kind: .income, cents: 8_000, date: lastMonth),
+            LedgerEntry(cents: 2_500, date: currentMonth)
+        ]
+        let before = data.monthlyReport(for: currentMonth, calendar: calendar)
+        XCTAssertEqual(data.ledgerBalanceCents, 5_500)
+
+        data.transactions.append(LedgerEntry(kind: .income, cents: 1_000, date: currentMonth))
+        let after = data.monthlyReport(for: currentMonth, calendar: calendar)
+        XCTAssertEqual(data.ledgerBalanceCents, 6_500)
+        XCTAssertEqual(after.incomeCents, 1_000)
+        XCTAssertEqual(after.remainingCents, 7_500)
+        XCTAssertEqual(after.dailyBudget(on: currentMonth, calendar: calendar)?.remaining,
+                       before.dailyBudget(on: currentMonth, calendar: calendar)?.remaining)
+    }
 }
