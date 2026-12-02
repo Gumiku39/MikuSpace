@@ -6,13 +6,23 @@ struct SpendingHomeSection: View {
     @State private var editsEntry: LedgerEntry?
     let now: Date
     let details: () -> Void
+    let subscriptions: () -> Void
 
     var body: some View {
         let report = store.data.monthlyReport(for: now)
         let categoryNames = Dictionary(uniqueKeysWithValues: store.data.categories.map { ($0.id, $0.name) })
         VStack(alignment: .leading, spacing: 12) {
             HomeSectionHeader(title: "本月消费") {
-                ReceiptPhotoButton()
+                HStack(spacing: 14) {
+                    Button("订阅", systemImage: "repeat", action: subscriptions)
+                        .labelStyle(.titleAndIcon)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .frame(minHeight: 44)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("订阅续费")
+                    ReceiptPhotoButton()
+                }
             }
             HomeBudgetOverview(report: report, daily: report.dailyBudget(on: now)) {
                 editsBudget = true
@@ -197,7 +207,7 @@ struct SpendingView: View {
     @State private var selected: LedgerEntry?
 
     private enum Route: String, Identifiable {
-        case transaction, budget, categories
+        case transaction, budget, categories, subscriptions
         var id: Self { self }
     }
 
@@ -245,6 +255,7 @@ struct SpendingView: View {
                     Button("记一笔", systemImage: "plus") { action = .transaction }
                     Button("月预算", systemImage: "chart.bar") { action = .budget }
                     Button("管理分类", systemImage: "tag") { action = .categories }
+                    Button("订阅续费", systemImage: "repeat") { action = .subscriptions }
                 } label: {
                     Label("消费操作", systemImage: "ellipsis.circle")
                 }
@@ -256,6 +267,7 @@ struct SpendingView: View {
                 case .transaction: TransactionEditor()
                 case .budget: BudgetEditor()
                 case .categories: CategoryList()
+                case .subscriptions: SubscriptionList()
                 }
             }
         }

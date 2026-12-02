@@ -18,6 +18,7 @@ struct MikuSpaceApp: App {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active, store.hasLoaded, !store.loadFailed {
                     store.notifications.update(from: store.data)
+                    Task { await store.refreshWidget() }
                 }
             }
         }

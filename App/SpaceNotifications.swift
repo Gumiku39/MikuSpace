@@ -52,6 +52,7 @@ final class SpaceNotifications {
                 )
                 if let old = existingByID[reminder.id],
                    old.content.title == reminder.title,
+                   old.content.body == reminder.body,
                    (old.trigger as? UNCalendarNotificationTrigger)?.dateComponents == date {
                     continue
                 }
