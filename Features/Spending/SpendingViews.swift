@@ -3,16 +3,45 @@ import SwiftUI
 struct SpendingHomeSection: View {
     @Environment(SpaceStore.self) private var store
     let now: Date
+    @State private var editsBudget = false
+    @State private var editsEntry: LedgerEntry?
     let details: () -> Void
 
     var body: some View {
         let report = store.data.monthlyReport(for: now)
         VStack(alignment: .leading, spacing: 14) {
-            Text("本月消费").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text("本月消费").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                ReceiptPhotoButton()
+            }
             BudgetSummary(report: report)
+            if let daily = report.dailyBudget(on: now) {
+                HStack {
+                    Text("今日余额")
+                    Spacer()
+                    Text(Money.display(daily.remaining)).font(.title2.bold()).monospacedDigit()
+                        .foregroundStyle(daily.overage > 0 ? Color.orange : SpaceStyle.accent)
+                }
+                Text("每日参考 \(Money.display(daily.target)) · 今日已花 \(Money.display(daily.spent))")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if daily.overage > 0 {
+                    Text("今日已超出 \(Money.display(daily.overage))").font(.footnote).foregroundStyle(.orange)
+                }
+            } else {
+                Button("设置月预算") { editsBudget = true }
+            }
+            ForEach(report.records.filter { $0.kind == .expense }.prefix(3)) { entry in
+                Button { editsEntry = entry } label: {
+                    LabeledContent(entry.note.isEmpty ? "支出" : entry.note, value: "−" + Money.display(entry.cents))
+                        .frame(minHeight: 44)
+                }.buttonStyle(.plain)
+            }
             SectionRule()
             SectionLink(title: "分类明细", action: details)
         }
+        .sheet(isPresented: $editsBudget) { NavigationStack { BudgetEditor() } }
+        .sheet(item: $editsEntry) { entry in NavigationStack { TransactionEditor(transaction: entry) } }
     }
 }
 

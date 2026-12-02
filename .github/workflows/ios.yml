@@ -21,6 +21,16 @@ jobs:
           name: MikuSpace-unsigned
           path: artifacts/MikuSpace.ipa
           if-no-files-found: error
+      - name: Sign payment shortcut
+        continue-on-error: true
+        run: |
+          python3 Scripts/make-shortcut.py "$RUNNER_TEMP/payment.shortcut"
+          shortcuts sign --mode anyone --input "$RUNNER_TEMP/payment.shortcut" --output artifacts/MikuSpace-Payment.shortcut
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MikuSpace-Payment
+          path: artifacts/MikuSpace-Payment.shortcut
+          if-no-files-found: ignore
       - name: Build and test on iPhone and iPad simulators
         run: bash Scripts/test-simulators.sh
       - uses: actions/upload-artifact@v4
