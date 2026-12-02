@@ -13,15 +13,103 @@ struct SnapshotFile: Sendable {
 
     func recoveryPoint() throws -> Snapshot? {
         guard FileManager.default.fileExists(atPath: recoveryURL.path) else { return nil }
-        return try Self.read(recoveryURL)
+        let recovery = try Self.read(recoveryURL)
+        return try backup(data: recovery.data, savedAt: recovery.savedAt)
     }
 
-    func save(_ data: SpaceData) throws {
-        try write(Snapshot(data: data).encoded(), to: dataURL)
+    func backup(data: SpaceData, savedAt: Date = .now) throws -> Snapshot {
+        var photos: [UUID: Data] = [:]
+        var photoBytes = 0
+        for id in data.footprintPhotoIDs {
+            let image = try readPhoto(id)
+            photoBytes += image.count
+            guard photoBytes <= Snapshot.maximumBytes * 3 / 4 else { throw SpaceError.tooLarge }
+            photos[id] = image
+        }
+        return Snapshot(data: data, savedAt: savedAt, footprintPhotos: photos.isEmpty ? nil : photos)
     }
 
-    func restore(_ incoming: Snapshot, replacing current: SpaceData?) throws {
-        let bytes = try incoming.encoded()
+    func save(_ data: SpaceData, photo: FootprintPhoto? = nil) throws {
+        let bytes = try Snapshot(data: data).encoded()
+        if let photo {
+            guard data.footprintPhotoIDs.contains(photo.id), FootprintPhoto.isValid(photo.data) else {
+                throw SpaceError.invalidRecords
+            }
+            try writePhoto(photo)
+        }
+        do {
+            try write(bytes, to: dataURL)
+        } catch {
+            if let photo { try? FileManager.default.removeItem(at: photoURL(photo.id)) }
+            throw error
+        }
+    }
+
+    @discardableResult
+    func restore(_ incoming: Snapshot, replacing current: SpaceData?) throws -> SpaceData {
+        var restored = incoming.data
+        let originals = incoming.footprintPhotos ?? [:]
+        guard Set(originals.keys) == restored.footprintPhotoIDs,
+              originals.values.allSatisfy(FootprintPhoto.isValid) else { throw SpaceError.invalidBackup }
+        let replacements = originals.mapValues { FootprintPhoto(data: $0) }
+        if var points = restored.footprints {
+            for index in points.indices {
+                points[index].photoID = points[index].photoID.flatMap { replacements[$0]?.id }
+            }
+            restored.footprints = points
+        }
+        let bytes = try Snapshot(data: restored).encoded()
+        var staged: [UUID] = []
+        do {
+            for photo in replacements.values {
+                try writePhoto(photo)
+                staged.append(photo.id)
+            }
+            try replace(with: bytes, current: current)
+        } catch {
+            for id in staged { try? FileManager.default.removeItem(at: photoURL(id)) }
+            throw error
+        }
+        pruneFootprintPhotos(keeping: restored)
+        return restored
+    }
+
+    func readPhoto(_ id: UUID) throws -> Data {
+        let url = photoURL(id)
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard (4...FootprintPhoto.maximumBytes).contains(size) else { throw SpaceError.invalidRecords }
+        let bytes = try Data(contentsOf: url)
+        guard FootprintPhoto.isValid(bytes) else { throw SpaceError.invalidRecords }
+        return bytes
+    }
+
+    func pruneFootprintPhotos(keeping current: SpaceData) {
+        let manager = FileManager.default
+        guard let files = try? manager.contentsOfDirectory(at: photoDirectory, includingPropertiesForKeys: nil) else {
+            return
+        }
+        var keep = current.footprintPhotoIDs
+        if manager.fileExists(atPath: recoveryURL.path) {
+            guard let recovery = try? Self.read(recoveryURL) else { return }
+            keep.formUnion(recovery.data.footprintPhotoIDs)
+        }
+        for file in files where file.pathExtension == "jpg" {
+            if let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent), !keep.contains(id) {
+                try? manager.removeItem(at: file)
+            }
+        }
+    }
+
+    private var photoDirectory: URL { directory.appendingPathComponent("FootprintPhotos", isDirectory: true) }
+
+    private func photoURL(_ id: UUID) -> URL { photoDirectory.appendingPathComponent(id.uuidString + ".jpg") }
+
+    private func writePhoto(_ photo: FootprintPhoto) throws {
+        try FileManager.default.createDirectory(at: photoDirectory, withIntermediateDirectories: true)
+        try photo.data.write(to: photoURL(photo.id), options: .atomic)
+    }
+
+    private func replace(with bytes: Data, current: SpaceData?) throws {
         if let current {
             try write(Snapshot(data: current).encoded(), to: recoveryURL)
         } else if FileManager.default.fileExists(atPath: dataURL.path) {
@@ -30,6 +118,14 @@ struct SnapshotFile: Sendable {
             try write(original, to: recoveryURL)
         }
         try write(bytes, to: dataURL)
+    }
+
+    static func readBackup(_ url: URL) throws -> Snapshot {
+        let snapshot = try read(url)
+        guard snapshot.data.footprintPhotoIDs.isEmpty || snapshot.footprintPhotos != nil else {
+            throw SpaceError.invalidBackup
+        }
+        return snapshot
     }
 
     static func read(_ url: URL) throws -> Snapshot {

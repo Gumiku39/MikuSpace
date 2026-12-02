@@ -331,4 +331,48 @@ final class SpaceTests: XCTestCase {
         XCTAssertEqual(after.dailyBudget(on: currentMonth, calendar: calendar)?.remaining,
                        before.dailyBudget(on: currentMonth, calendar: calendar)?.remaining)
     }
+
+    func testFootprintMarkersStaySeparateAndGrowAsMapZoomsOut() throws {
+        let morning = Date(timeIntervalSince1970: 1_780_000_000)
+        let first = Footprint(latitude: 35.9, longitude: 120.2, savedAt: morning)
+        let second = Footprint(latitude: 35.9, longitude: 120.2, savedAt: morning.addingTimeInterval(3600))
+        var data = SpaceData.fresh()
+        data.addFootprint(first)
+        data.addFootprint(second)
+        let decoded = try Snapshot.decode(Snapshot(data: data).encoded())
+        XCTAssertEqual(decoded.data.footprints, [first, second])
+        XCTAssertEqual(Footprint.markerDiameter(metersPerPoint: 2), 8)
+        XCTAssertGreaterThan(Footprint.markerDiameter(metersPerPoint: 40), 8)
+        XCTAssertLessThan(Footprint.markerDiameter(metersPerPoint: 40), 13)
+        XCTAssertEqual(Footprint.markerDiameter(metersPerPoint: 20_000), 13)
+        data.addFootprint(Footprint(latitude: 95, longitude: 120.2))
+        XCTAssertThrowsError(try Snapshot(data: data).encoded())
+    }
+
+    func testFootprintPhotoSurvivesBackupAndRemovalWhenRecoveryReferencesIt() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let local = SnapshotFile(directory: directory.appendingPathComponent("local"))
+        let other = SnapshotFile(directory: directory.appendingPathComponent("other"))
+        let photo = FootprintPhoto(data: Data([0xFF, 0xD8, 0xFF, 0xD9]))
+        let point = Footprint(latitude: 35.9, longitude: 120.2, note: "海边", photoID: photo.id)
+        var data = SpaceData.fresh()
+        data.addFootprint(point)
+        try local.save(data, photo: photo)
+        XCTAssertNil(try local.load()?.footprintPhotos)
+        XCTAssertThrowsError(try SnapshotFile.readBackup(local.dataURL))
+        let exported = try Snapshot.decode(local.backup(data: data).encoded())
+        let restored = try other.restore(exported, replacing: nil)
+        let restoredID = try XCTUnwrap(restored.footprints?.first?.photoID)
+        XCTAssertEqual(restored.footprints?.first?.id, point.id)
+        XCTAssertEqual(restored.footprints?.first?.note, "海边")
+        XCTAssertEqual(try other.readPhoto(restoredID), photo.data)
+
+        let blank = SpaceData.fresh()
+        try local.restore(Snapshot(data: blank), replacing: data)
+        XCTAssertEqual(try local.readPhoto(photo.id), photo.data)
+        XCTAssertEqual(try local.recoveryPoint()?.footprintPhotos?[photo.id], photo.data)
+        try local.restore(Snapshot(data: blank), replacing: blank)
+        XCTAssertThrowsError(try local.readPhoto(photo.id))
+    }
 }

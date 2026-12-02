@@ -4,6 +4,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(SpaceStore.self) private var store
     @State private var destination: Destination?
+    @State private var showsFootprints = false
     @State private var receiptReview: ReceiptReview?
     @State private var routingReceipt = false
     @State private var receiptAwaitingKey: UUID?
@@ -65,7 +66,7 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onOpenURL { url in
             guard url.scheme == "mikuspace" else { return }
-            if url.host == "widget", destination == nil, store.message == nil, !store.isWriting {
+            if url.host == "widget", destination == nil, !showsFootprints, store.message == nil, !store.isWriting {
                 switch url.path {
                 case "/tasks": destination = .tasks
                 case "/countdowns": destination = .countdowns
@@ -82,6 +83,7 @@ struct HomeView: View {
         .task(id: canRoute ? inbox.pending.first?.id : nil) {
             if canRoute { await routeReceipt() }
         }
+        .fullScreenCover(isPresented: $showsFootprints) { FootprintMapScreen() }
         .sheet(item: $destination, onDismiss: finishReceiptSetup) { item in
             NavigationStack {
                 switch item {
@@ -110,7 +112,7 @@ struct HomeView: View {
             .tint(SpaceStyle.accent)
         }
         .alert("Miku Space", isPresented: Binding(
-            get: { store.message != nil && destination == nil },
+            get: { store.message != nil && destination == nil && !showsFootprints },
             set: { if !$0 { store.message = nil } }
         )) {
             Button("知道了", role: .cancel) {}
@@ -121,7 +123,7 @@ struct HomeView: View {
 
     private var canRoute: Bool {
         store.hasLoaded && !store.loadFailed && !store.isWriting && store.message == nil
-            && destination == nil && receiptAwaitingKey == nil
+            && destination == nil && receiptAwaitingKey == nil && !showsFootprints
     }
 
     @MainActor private func routeReceipt() async {
@@ -186,6 +188,14 @@ struct HomeView: View {
                 .font(.title.bold())
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
+            Button {
+                showsFootprints = true
+            } label: {
+                Image(systemName: "map")
+            }
+            .buttonStyle(HomeActionButtonStyle())
+            .disabled(!store.hasLoaded || store.loadFailed)
+            .accessibilityLabel("足迹地图")
             Button {
                 destination = .settings
             } label: {

@@ -90,6 +90,7 @@ struct SpaceData: Codable, Equatable, Sendable {
     var monthlyBudgetCents: Int64? = nil
     var merchantCategories: [String: MerchantCategoryPreference]? = nil
     var subscriptions: [Subscription]? = nil
+    var footprints: [Footprint]? = nil
 
     static func fresh() -> Self {
         var data = Self()

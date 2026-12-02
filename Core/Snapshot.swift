@@ -24,15 +24,18 @@ struct Snapshot: Codable, Equatable, Sendable {
     let version: Int
     let savedAt: Date
     let data: SpaceData
+    let footprintPhotos: [UUID: Data]?
 
-    init(data: SpaceData, savedAt: Date = Date()) {
+    init(data: SpaceData, savedAt: Date = Date(), footprintPhotos: [UUID: Data]? = nil) {
         version = Self.currentVersion
         self.savedAt = savedAt
         self.data = data
+        self.footprintPhotos = footprintPhotos
     }
 
     func encoded() throws -> Data {
         try data.validate()
+        try validatePhotos()
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let bytes = try encoder.encode(self)
@@ -55,7 +58,14 @@ struct Snapshot: Codable, Equatable, Sendable {
             throw SpaceError.invalidBackup
         }
         try snapshot.data.validate()
+        try snapshot.validatePhotos()
         return snapshot
+    }
+
+    private func validatePhotos() throws {
+        guard let photos = footprintPhotos else { return }
+        guard Set(photos.keys) == data.footprintPhotoIDs,
+              photos.values.allSatisfy(FootprintPhoto.isValid) else { throw SpaceError.invalidRecords }
     }
 }
 
@@ -63,13 +73,17 @@ extension SpaceData {
     func validate() throws {
         guard todos.count <= 20_000, countdowns.count <= 10_000,
               transactions.count <= 100_000, categories.count <= 500,
-              (subscriptions?.count ?? 0) <= 1_000, (merchantCategories?.count ?? 0) <= 20_000 else {
+              (subscriptions?.count ?? 0) <= 1_000, (merchantCategories?.count ?? 0) <= 20_000,
+              (footprints?.count ?? 0) <= 20_000 else {
             throw SpaceError.tooLarge
         }
         if let layout = homeLayout {
             guard layout.order.count == HomeModule.allCases.count,
                   Set(layout.order) == Set(HomeModule.allCases) else { throw SpaceError.invalidRecords }
         }
+        let points = footprints ?? []
+        guard Set(points.map(\.id)).count == points.count,
+              points.allSatisfy(\.isValid) else { throw SpaceError.invalidRecords }
         let events = Set(countdowns.map(\.id))
         guard events.count == countdowns.count, Set(todos.map(\.id)).count == todos.count,
               Set(transactions.map(\.id)).count == transactions.count,

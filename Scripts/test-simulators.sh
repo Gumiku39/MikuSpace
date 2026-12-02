@@ -9,7 +9,11 @@ boot_simulator() {
   xcrun simctl bootstatus "$1" -b
 }
 
-for family in iPhone iPad; do
+if (( $# == 0 )); then
+  set -- iPhone
+fi
+
+for family in "$@"; do
   udid=$(python3 - "$family" <<'PY'
 import json
 import re

@@ -12,9 +12,16 @@ private actor SpacePersistence {
     func load() throws -> Snapshot? { try file.load() }
     func recoveryPoint() throws -> Snapshot? { try file.recoveryPoint() }
     func publishWidget(from data: SpaceData) { SpaceWidgetBridge.publish(data) }
-    func save(_ data: SpaceData) throws { try file.save(data) }
+    func save(_ data: SpaceData, photo: FootprintPhoto?, removesPhoto: Bool) throws {
+        try file.save(data, photo: photo)
+        if removesPhoto { file.pruneFootprintPhotos(keeping: data) }
+    }
 
-    func restore(_ incoming: Snapshot, current: SpaceData?) throws {
+    func readFootprintPhoto(_ id: UUID) throws -> Data { try file.readPhoto(id) }
+
+    func backup(_ data: SpaceData) throws -> Data { try file.backup(data: data).encoded() }
+
+    func restore(_ incoming: Snapshot, current: SpaceData?) throws -> SpaceData {
         try file.restore(incoming, replacing: current)
     }
 }
@@ -51,14 +58,16 @@ final class SpaceStore {
     }
 
     @discardableResult
-    func change(_ mutation: (inout SpaceData) throws -> Void) async -> Bool {
+    func change(footprintPhoto: FootprintPhoto? = nil, _ mutation: (inout SpaceData) throws -> Void) async -> Bool {
         guard hasLoaded, !loadFailed, !isWriting else { return false }
         isWriting = true
         defer { isWriting = false }
         var candidate = data
         do {
             try mutation(&candidate)
-            try await persistence.save(candidate)
+            let removesPhoto = candidate.footprints != data.footprints
+                && !data.footprintPhotoIDs.isSubset(of: candidate.footprintPhotoIDs)
+            try await persistence.save(candidate, photo: footprintPhoto, removesPhoto: removesPhoto)
             let remindersChanged = candidate.todos != data.todos || candidate.countdowns != data.countdowns
                 || candidate.subscriptions != data.subscriptions
             let widgetChanged = candidate.todos != data.todos || candidate.countdowns != data.countdowns
@@ -79,8 +88,7 @@ final class SpaceStore {
         isWriting = true
         defer { isWriting = false }
         do {
-            try await persistence.restore(snapshot, current: loadFailed ? nil : data)
-            data = snapshot.data
+            data = try await persistence.restore(snapshot, current: loadFailed ? nil : data)
             loadFailed = false
             notifications.update(from: data)
             await refreshWidget()
@@ -97,6 +105,15 @@ final class SpaceStore {
 
     func report(_ error: Error) {
         message = error.localizedDescription
+    }
+
+    func exportBackup() async throws -> Data {
+        guard hasLoaded, !loadFailed, !isWriting else { throw SpaceError.invalidRecords }
+        return try await persistence.backup(data)
+    }
+
+    func readFootprintPhoto(_ id: UUID) async throws -> Data {
+        try await persistence.readFootprintPhoto(id)
     }
 
     func recoveryPoint() async throws -> Snapshot? {

@@ -1,0 +1,50 @@
+import Foundation
+
+struct Footprint: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    let latitude: Double
+    let longitude: Double
+    var savedAt: Date = .now
+    var note = ""
+    var photoID: UUID?
+
+    var isValid: Bool {
+        (-90...90).contains(latitude) && (-180...180).contains(longitude)
+            && savedAt.timeIntervalSince1970.isFinite && note.count <= 2_000
+    }
+
+    static func markerDiameter(metersPerPoint: Double) -> Double {
+        let zoom = min(1, max(0, log10(max(8, metersPerPoint) / 8) / 2.5))
+        return 8 + zoom * 5
+    }
+}
+
+struct FootprintPhoto: Sendable {
+    static let maximumBytes = 768 * 1024
+    let id = UUID()
+    let data: Data
+
+    static func isValid(_ data: Data) -> Bool {
+        (4...maximumBytes).contains(data.count) && data.starts(with: [0xFF, 0xD8, 0xFF])
+    }
+}
+
+extension SpaceData {
+    var footprintPhotoIDs: Set<UUID> {
+        Set((footprints ?? []).compactMap(\.photoID))
+    }
+
+    mutating func addFootprint(_ point: Footprint) {
+        if footprints == nil { footprints = [] }
+        footprints?.append(point)
+    }
+
+    mutating func editFootprint(_ id: UUID, _ edit: (inout Footprint) -> Void) throws {
+        guard let index = footprints?.firstIndex(where: { $0.id == id }) else {
+            throw SpaceError.invalidRecords
+        }
+        var points = footprints ?? []
+        edit(&points[index])
+        footprints = points
+    }
+}
