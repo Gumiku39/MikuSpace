@@ -335,12 +335,14 @@ final class SpaceTests: XCTestCase {
     func testFootprintMarkersStaySeparateAndGrowAsMapZoomsOut() throws {
         let morning = Date(timeIntervalSince1970: 1_780_000_000)
         let first = Footprint(latitude: 35.9, longitude: 120.2, savedAt: morning)
-        let second = Footprint(latitude: 35.9, longitude: 120.2, savedAt: morning.addingTimeInterval(3600))
+        let second = Footprint(latitude: 35.9, longitude: 120.2, savedAt: morning.addingTimeInterval(3600),
+                               color: FootprintColor(red: 255, green: 100, blue: 48))
         var data = SpaceData.fresh()
         data.addFootprint(first)
         data.addFootprint(second)
         let decoded = try Snapshot.decode(Snapshot(data: data).encoded())
         XCTAssertEqual(decoded.data.footprints, [first, second])
+        XCTAssertNil(decoded.data.footprints?.first?.color)
         XCTAssertEqual(Footprint.markerDiameter(metersPerPoint: 2), 8)
         XCTAssertGreaterThan(Footprint.markerDiameter(metersPerPoint: 40), 8)
         XCTAssertLessThan(Footprint.markerDiameter(metersPerPoint: 40), 13)

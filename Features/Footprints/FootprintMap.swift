@@ -7,8 +7,59 @@ extension Footprint {
     }
 }
 
+extension FootprintColor {
+    var uiColor: UIColor {
+        UIColor(red: CGFloat(red) / 255, green: CGFloat(green) / 255,
+                blue: CGFloat(blue) / 255, alpha: 1)
+    }
+
+    init?(pickerColor: Color) {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard UIColor(pickerColor).getRed(&red, green: &green, blue: &blue, alpha: &alpha),
+              red.isFinite, green.isFinite, blue.isFinite else { return nil }
+
+        func component(_ value: CGFloat) -> UInt8 {
+            UInt8((min(1, max(0, value)) * 255).rounded())
+        }
+
+        self.init(red: component(red), green: component(green), blue: component(blue))
+    }
+}
+
+@MainActor
+final class FootprintViewport {
+    static let neighborhoodMeters: CLLocationDistance = 1_500
+    weak var map: MKMapView?
+
+    var crosshairCoordinate: CLLocationCoordinate2D? {
+        guard let map, !map.bounds.isEmpty else { return nil }
+        let center = CGPoint(x: map.bounds.midX, y: map.bounds.midY)
+        let coordinate = map.convert(center, toCoordinateFrom: map)
+        return CLLocationCoordinate2DIsValid(coordinate) ? coordinate : nil
+    }
+
+    func center(on coordinate: CLLocationCoordinate2D) {
+        guard let map else { return }
+        if map.region.span.latitudeDelta > 0.035 {
+            map.setRegion(Self.neighborhood(around: coordinate), animated: false)
+        } else {
+            map.setCenter(coordinate, animated: false)
+        }
+    }
+
+    static func neighborhood(around coordinate: CLLocationCoordinate2D) -> MKCoordinateRegion {
+        MKCoordinateRegion(center: coordinate, latitudinalMeters: neighborhoodMeters,
+                           longitudinalMeters: neighborhoodMeters)
+    }
+}
+
 struct FootprintMap: UIViewRepresentable {
     let points: [Footprint]
+    let viewport: FootprintViewport
+    let isPicking: Bool
     let focusedID: UUID?
     let selectedID: UUID?
     let reduceMotion: Bool
@@ -18,26 +69,27 @@ struct FootprintMap: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
-        let style = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
-        style.pointOfInterestFilter = .excludingAll
+        let style = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .default)
+        style.pointOfInterestFilter = .includingAll
         map.preferredConfiguration = style
         map.overrideUserInterfaceStyle = .dark
         map.isPitchEnabled = false
         map.isRotateEnabled = false
         map.register(FootprintMarker.self, forAnnotationViewWithReuseIdentifier: FootprintMarker.reuseID)
         if let latest = points.max(by: { $0.savedAt < $1.savedAt }) {
-            map.setRegion(MKCoordinateRegion(center: latest.coordinate,
-                latitudinalMeters: 9_000, longitudinalMeters: 9_000), animated: false)
+            map.setRegion(FootprintViewport.neighborhood(around: latest.coordinate), animated: false)
         } else {
             map.setVisibleMapRect(.world, animated: false)
         }
         map.delegate = context.coordinator
+        viewport.map = map
         return map
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
         let coordinator = context.coordinator
         coordinator.select = select
+        coordinator.allowsSelection = !isPicking
         if coordinator.points != points {
             coordinator.updatePoints(points, on: map)
         }
@@ -51,9 +103,10 @@ struct FootprintMap: UIViewRepresentable {
             coordinator.highlightID = reduceMotion ? nil : focusedID
             if let id = focusedID, let annotation = coordinator.annotations[id] {
                 let center = MKMapPoint(annotation.coordinate)
-                if map.region.span.latitudeDelta > 0.35 || !map.visibleMapRect.contains(center) {
-                    map.setRegion(MKCoordinateRegion(center: annotation.coordinate,
-                        latitudinalMeters: 3_500, longitudinalMeters: 3_500), animated: !reduceMotion)
+                if map.region.span.latitudeDelta > 0.35 {
+                    map.setRegion(FootprintViewport.neighborhood(around: annotation.coordinate), animated: !reduceMotion)
+                } else if !map.visibleMapRect.contains(center) {
+                    map.setCenter(annotation.coordinate, animated: !reduceMotion)
                 }
             }
         }
@@ -67,6 +120,7 @@ struct FootprintMap: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, @preconcurrency MKMapViewDelegate {
         var select: ((UUID) -> Void)?
+        var allowsSelection = true
         var points: [Footprint] = []
         var annotations: [UUID: FootprintAnnotation] = [:]
         var focusedID: UUID?
@@ -82,7 +136,14 @@ struct FootprintMap: UIViewRepresentable {
             var insertions: [FootprintAnnotation] = []
             for point in points {
                 if let annotation = annotations[point.id], annotation.coordinate.latitude == point.latitude,
-                   annotation.coordinate.longitude == point.longitude, annotation.savedAt == point.savedAt { continue }
+                   annotation.coordinate.longitude == point.longitude, annotation.savedAt == point.savedAt {
+                    let color = point.color ?? .mint
+                    if annotation.color != color {
+                        annotation.color = color
+                        (map.view(for: annotation) as? FootprintMarker)?.setColor(color)
+                    }
+                    continue
+                }
                 if let previous = annotations[point.id] { map.removeAnnotation(previous) }
                 let annotation = FootprintAnnotation(point: point)
                 annotations[point.id] = annotation
@@ -113,13 +174,19 @@ struct FootprintMap: UIViewRepresentable {
             let marker = mapView.dequeueReusableAnnotationView(withIdentifier: FootprintMarker.reuseID, for: point)
             guard let marker = marker as? FootprintMarker else { return nil }
             marker.setDiameter(diameter)
+            marker.setColor(point.color)
             marker.accessibilityLabel = "足迹，" + point.savedAt.formatted(date: .abbreviated, time: .shortened)
             marker.accessibilityIdentifier = "footprint-marker"
             return marker
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
-            if let point = view.annotation as? FootprintAnnotation { select?(point.id) }
+            guard let point = view.annotation as? FootprintAnnotation else { return }
+            if allowsSelection {
+                select?(point.id)
+            } else {
+                mapView.deselectAnnotation(point, animated: false)
+            }
         }
 
         func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
@@ -137,11 +204,13 @@ struct FootprintMap: UIViewRepresentable {
 final class FootprintAnnotation: NSObject, MKAnnotation {
     let id: UUID
     let savedAt: Date
+    var color: FootprintColor
     @objc dynamic var coordinate: CLLocationCoordinate2D
 
     init(point: Footprint) {
         id = point.id
         savedAt = point.savedAt
+        color = point.color ?? .mint
         coordinate = point.coordinate
         super.init()
     }
@@ -162,12 +231,8 @@ private final class FootprintMarker: MKAnnotationView {
         collisionMode = .circle
         isAccessibilityElement = true
         accessibilityTraits = .button
-        let mint = UIColor(red: 0.62, green: 0.89, blue: 0.83, alpha: 1)
-        dot.backgroundColor = mint
-        dot.layer.borderColor = UIColor.black.withAlphaComponent(0.38).cgColor
         dot.layer.borderWidth = 0.75
         dot.isUserInteractionEnabled = false
-        ring.layer.borderColor = mint.cgColor
         ring.layer.borderWidth = 1.25
         ring.isUserInteractionEnabled = false
         ring.isHidden = true
@@ -182,6 +247,14 @@ private final class FootprintMarker: MKAnnotationView {
         super.prepareForReuse()
         dot.layer.removeAnimation(forKey: "footprint-pulse")
         ring.isHidden = true
+    }
+
+    func setColor(_ color: FootprintColor) {
+        let tint = color.uiColor
+        dot.backgroundColor = tint
+        ring.layer.borderColor = tint.cgColor
+        let brightness = (0.2126 * Double(color.red) + 0.7152 * Double(color.green) + 0.0722 * Double(color.blue)) / 255
+        dot.layer.borderColor = (brightness < 0.35 ? UIColor.white : UIColor.black).withAlphaComponent(0.55).cgColor
     }
 
     func setDiameter(_ value: Double) {

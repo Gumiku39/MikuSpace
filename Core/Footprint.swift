@@ -7,6 +7,7 @@ struct Footprint: Codable, Equatable, Identifiable, Sendable {
     var savedAt: Date = .now
     var note = ""
     var photoID: UUID?
+    var color: FootprintColor?
 
     var isValid: Bool {
         (-90...90).contains(latitude) && (-180...180).contains(longitude)
@@ -17,6 +18,14 @@ struct Footprint: Codable, Equatable, Identifiable, Sendable {
         let zoom = min(1, max(0, log10(max(8, metersPerPoint) / 8) / 2.5))
         return 8 + zoom * 5
     }
+}
+
+struct FootprintColor: Codable, Equatable, Sendable {
+    let red: UInt8
+    let green: UInt8
+    let blue: UInt8
+
+    static let mint = Self(red: 158, green: 227, blue: 212)
 }
 
 struct FootprintPhoto: Sendable {
