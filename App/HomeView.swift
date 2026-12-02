@@ -1,14 +1,18 @@
+import CryptoKit
 import SwiftUI
 
 struct HomeView: View {
     @Environment(SpaceStore.self) private var store
     @State private var destination: Destination?
     @State private var receiptDraft: LedgerEntry?
+    @State private var receiptWarning: String?
     @State private var routingReceipt = false
+    @State private var receiptAwaitingKey: UUID?
+    @State private var savedReceiptKey = false
     private let inbox = ReceiptInbox.shared
 
     private enum Destination: String, Identifiable {
-        case tasks, countdowns, spending, settings, newTask, newCountdown, newTransaction, receipt
+        case tasks, countdowns, spending, settings, newTask, newCountdown, newTransaction, receipt, receiptSettings
         var id: Self { self }
     }
 
@@ -49,22 +53,35 @@ struct HomeView: View {
             .frame(maxWidth: SpaceStyle.contentWidth)
             .frame(maxWidth: .infinity)
         }
+        .disabled(routingReceipt)
+        .safeAreaInset(edge: .bottom) {
+            if routingReceipt {
+                ProgressView("DeepSeek 正在识别账单")
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .background(.regularMaterial)
+            }
+        }
         .background(Color.black.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onOpenURL { url in
             guard url.scheme == "mikuspace", url.host == "receipt", let encoded = url.fragment,
                   encoded.utf8.count < 90000, let bytes = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters),
                   let text = String(data: bytes, encoding: .utf8) else { return }
-            inbox.enqueue(text, trusted: false)
+            inbox.enqueue(legacyText: text)
         }
         .task(id: canRoute ? inbox.pending.first?.id : nil) {
             if canRoute { await routeReceipt() }
         }
-        .sheet(item: $destination) { item in
+        .sheet(item: $destination, onDismiss: finishReceiptSetup) { item in
             NavigationStack {
                 switch item {
                 case .receipt:
-                    if let receiptDraft { TransactionEditor(receipt: receiptDraft) }
+                    if let receiptDraft {
+                        TransactionEditor(receipt: receiptDraft, receiptWarning: receiptWarning)
+                    }
+                case .receiptSettings:
+                    ReceiptAPISettings { savedReceiptKey = true }
                 case .tasks: TodoList()
                 case .countdowns: CountdownList()
                 case .spending: SpendingView()
@@ -89,30 +106,57 @@ struct HomeView: View {
 
     private var canRoute: Bool {
         store.hasLoaded && !store.loadFailed && !store.isWriting && store.message == nil
-            && destination == nil && !routingReceipt
+            && destination == nil && receiptAwaitingKey == nil
     }
 
     @MainActor private func routeReceipt() async {
-        guard canRoute, let item = inbox.pending.first else { return }
-        routingReceipt = true
-        defer { routingReceipt = false }
-        inbox.pending.removeFirst()
-        if store.data.transactions.contains(where: { $0.receiptKey == item.key }) {
-            store.message = "这笔支付已经记录过。"
-            return
-        }
-        let draft = item.draft(in: store.data)
-        if item.canAutoSave, item.receipt.eligible, item.receipt.transactionID != nil,
-           let paidAt = item.receipt.paidAt, paidAt <= Date.now,
-           draft.cents > 0, draft.categoryID != nil, !draft.note.isEmpty {
-            if await store.change({ $0.transactions.append(draft) }) {
-                store.message = "已记入" + (store.data.categories.first { $0.id == draft.categoryID }?.name ?? "支出")
-                    + " " + Money.display(draft.cents)
+        guard canRoute, let request = inbox.pending.first else { return }
+        do {
+            let draft: LedgerEntry
+            let warning: String?
+            switch request.input {
+            case .legacy(let capture):
+                draft = capture.draft(in: store.data)
+                warning = nil
+            case .image(let image):
+                guard let key = try DeepSeekKey.read() else {
+                    receiptAwaitingKey = request.id
+                    savedReceiptKey = false
+                    destination = .receiptSettings
+                    return
+                }
+                routingReceipt = true
+                defer { routingReceipt = false }
+                let receipt = try await DeepSeekReceiptClient.scan(image, key: key, categories: store.data.categories)
+                try Task.checkCancellation()
+                if receipt.result == .multiple { throw DeepSeekScanError.multiple }
+                let receiptKey = receipt.reference ?? SHA256.hash(data: image)
+                    .map { String(format: "%02x", $0) }.joined()
+                guard let parsed = receipt.draft(categories: store.data.categories, key: receiptKey) else {
+                    throw DeepSeekScanError.unsupported
+                }
+                draft = parsed.entry
+                warning = parsed.warning
+            }
+            inbox.remove(request.id)
+            if store.data.transactions.contains(where: { $0.receiptKey == draft.receiptKey }) {
+                store.message = "这笔支付已经记录过。"
                 return
             }
+            receiptDraft = draft
+            receiptWarning = warning
+            destination = .receipt
+        } catch {
+            guard !Task.isCancelled else { return }
+            inbox.remove(request.id)
+            store.report(error)
         }
-        receiptDraft = draft
-        destination = .receipt
+    }
+
+    private func finishReceiptSetup() {
+        guard let requestID = receiptAwaitingKey else { return }
+        if !savedReceiptKey { inbox.remove(requestID) }
+        receiptAwaitingKey = nil
     }
 
     private var header: some View {

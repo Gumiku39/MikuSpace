@@ -34,6 +34,9 @@ struct SettingsView: View {
                 NavigationLink("模块排序与显示") { HomeLayoutEditor() }
                     .disabled(store.loadFailed || busy)
             }
+            Section("消费") {
+                NavigationLink("DeepSeek 扫账单") { ReceiptAPISettings() }
+            }
             Section("数据") {
                 Button("导出备份", systemImage: "square.and.arrow.up") {
                     Task { await prepareExport() }
