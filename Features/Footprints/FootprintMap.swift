@@ -14,12 +14,14 @@ struct FootprintMap: UIViewRepresentable {
     let reduceMotion: Bool
     let select: (UUID) -> Void
 
+    private let neighborhoodMeters: CLLocationDistance = 1_500
+
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
-        let style = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
-        style.pointOfInterestFilter = .excludingAll
+        let style = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .default)
+        style.pointOfInterestFilter = .includingAll
         map.preferredConfiguration = style
         map.overrideUserInterfaceStyle = .dark
         map.isPitchEnabled = false
@@ -27,7 +29,7 @@ struct FootprintMap: UIViewRepresentable {
         map.register(FootprintMarker.self, forAnnotationViewWithReuseIdentifier: FootprintMarker.reuseID)
         if let latest = points.max(by: { $0.savedAt < $1.savedAt }) {
             map.setRegion(MKCoordinateRegion(center: latest.coordinate,
-                latitudinalMeters: 9_000, longitudinalMeters: 9_000), animated: false)
+                latitudinalMeters: neighborhoodMeters, longitudinalMeters: neighborhoodMeters), animated: false)
         } else {
             map.setVisibleMapRect(.world, animated: false)
         }
@@ -51,9 +53,12 @@ struct FootprintMap: UIViewRepresentable {
             coordinator.highlightID = reduceMotion ? nil : focusedID
             if let id = focusedID, let annotation = coordinator.annotations[id] {
                 let center = MKMapPoint(annotation.coordinate)
-                if map.region.span.latitudeDelta > 0.35 || !map.visibleMapRect.contains(center) {
+                if map.region.span.latitudeDelta > 0.35 {
                     map.setRegion(MKCoordinateRegion(center: annotation.coordinate,
-                        latitudinalMeters: 3_500, longitudinalMeters: 3_500), animated: !reduceMotion)
+                        latitudinalMeters: neighborhoodMeters, longitudinalMeters: neighborhoodMeters),
+                        animated: !reduceMotion)
+                } else if !map.visibleMapRect.contains(center) {
+                    map.setCenter(annotation.coordinate, animated: !reduceMotion)
                 }
             }
         }
