@@ -3,7 +3,6 @@ import SwiftUI
 struct SpendingHomeSection: View {
     @Environment(SpaceStore.self) private var store
     @State private var editsBudget = false
-    @State private var editsOpeningBalance = false
     @State private var editsEntry: LedgerEntry?
     let now: Date
     let details: () -> Void
@@ -23,9 +22,9 @@ struct SpendingHomeSection: View {
                 }
             }
             HomeBudgetOverview(report: report, daily: report.dailyBudget(on: now),
-                               ledgerBalance: store.data.ledgerBalanceCents,
-                               editBudget: { editsBudget = true },
-                               editOpeningBalance: { editsOpeningBalance = true })
+                               ledgerBalance: store.data.ledgerBalanceCents) {
+                editsBudget = true
+            }
             ForEach(report.records.prefix(3)) { entry in
                 Button {
                     editsEntry = entry
@@ -57,7 +56,6 @@ struct SpendingHomeSection: View {
             SectionLink(title: "收支明细", action: details)
         }
         .sheet(isPresented: $editsBudget) { NavigationStack { BudgetEditor() } }
-        .sheet(isPresented: $editsOpeningBalance) { NavigationStack { OpeningBalanceEditor() } }
         .sheet(item: $editsEntry) { entry in NavigationStack { TransactionEditor(transaction: entry) } }
     }
 }
@@ -70,7 +68,6 @@ private struct HomeBudgetOverview: View {
     let daily: DailyBudget?
     let ledgerBalance: Int64
     let editBudget: () -> Void
-    let editOpeningBalance: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -88,19 +85,12 @@ private struct HomeBudgetOverview: View {
             }
             SectionRule()
             LabeledContent("账本余额") {
-                HStack(spacing: 6) {
-                    Text(Money.display(ledgerBalance))
-                        .font(.headline.monospacedDigit())
-                        .foregroundStyle(ledgerBalance < 0 ? .orange : SpaceStyle.homeAccent)
-                        .contentTransition(reduceMotion ? .identity : .numericText(value: Double(ledgerBalance)))
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: ledgerBalance)
-                        .accessibilityIdentifier("home-ledger-balance")
-                    Button(action: editOpeningBalance) {
-                        Image(systemName: "pencil")
-                    }
-                    .buttonStyle(HomeActionButtonStyle())
-                    .accessibilityLabel("设置期初余额")
-                }
+                Text(Money.display(ledgerBalance))
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(ledgerBalance < 0 ? .orange : SpaceStyle.homeAccent)
+                    .contentTransition(reduceMotion ? .identity : .numericText(value: Double(ledgerBalance)))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: ledgerBalance)
+                    .accessibilityIdentifier("home-ledger-balance")
             }
             .font(.subheadline)
 

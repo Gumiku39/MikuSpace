@@ -330,15 +330,6 @@ final class SpaceTests: XCTestCase {
         XCTAssertEqual(after.remainingCents, 7_500)
         XCTAssertEqual(after.dailyBudget(on: currentMonth, calendar: calendar)?.remaining,
                        before.dailyBudget(on: currentMonth, calendar: calendar)?.remaining)
-
-        data.openingBalanceCents = 20_000
-        let restored = try Snapshot.decode(Snapshot(data: data).encoded()).data
-        let reportWithOpening = restored.monthlyReport(for: currentMonth, calendar: calendar)
-        XCTAssertEqual(restored.ledgerBalanceCents, 26_500)
-        XCTAssertEqual(reportWithOpening.incomeCents, after.incomeCents)
-        XCTAssertEqual(reportWithOpening.remainingCents, after.remainingCents)
-        XCTAssertEqual(Money.parse("0.00", allowsZero: true), 0)
-        XCTAssertNil(Money.parse("0.00"))
     }
 
     func testFootprintMarkersStaySeparateAndGrowAsMapZoomsOut() throws {

@@ -26,7 +26,7 @@ extension SpaceData {
     }
 
     var ledgerBalanceCents: Int64 {
-        transactions.reduce(openingBalanceCents ?? 0) { balance, entry in
+        transactions.reduce(0) { balance, entry in
             entry.kind == .income ? balance + entry.cents : balance - entry.cents
         }
     }
@@ -103,7 +103,7 @@ extension Countdown {
 enum Money {
     static let maximumCents: Int64 = 100_000_000_000
 
-    static func parse(_ input: String, locale: Locale = .current, allowsZero: Bool = false) -> Int64? {
+    static func parse(_ input: String, locale: Locale = .current) -> Int64? {
         let input = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let separator = locale.decimalSeparator ?? "."
         let decimal = separator != "." && !input.contains(".") ? separator : "."
@@ -117,8 +117,7 @@ enum Money {
         guard fraction.count <= 2 else { return nil }
         let subunits = Int64(fraction) ?? 0
         let cents = whole * 100 + (fraction.count == 1 ? subunits * 10 : subunits)
-        let minimum: Int64 = allowsZero ? 0 : 1
-        return (minimum...maximumCents).contains(cents) ? cents : nil
+        return (1...maximumCents).contains(cents) ? cents : nil
     }
 
     static func display(_ cents: Int64) -> String {

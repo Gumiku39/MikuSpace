@@ -93,8 +93,7 @@ extension SpaceData {
                   Self.validTitle(todo.title) && todo.notes.count <= 2_000
                       && (todo.eventID.map(events.contains) ?? true)
               }),
-              monthlyBudgetCents.map({ (1...Money.maximumCents).contains($0) }) ?? true,
-              openingBalanceCents.map({ (0...Money.maximumCents).contains($0) }) ?? true else {
+              monthlyBudgetCents.map({ (1...Money.maximumCents).contains($0) }) ?? true else {
             throw SpaceError.invalidRecords
         }
         let renewals = subscriptions ?? []
