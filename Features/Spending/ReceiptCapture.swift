@@ -35,7 +35,7 @@ struct CapturedReceipt: Identifiable {
         let name = rules.first { rule in rule.1.contains(where: receipt.merchant.contains) }?.0
         let guess = data.categories.first { $0.kind == kind && $0.name == name }?.id
         return LedgerEntry(kind: kind, cents: receipt.cents ?? 0, categoryID: prior?.categoryID ?? guess,
-                           channel: receipt.channel, note: receipt.merchant, receiptKey: key,
+                           channel: receipt.channel, date: min(receipt.paidAt ?? .now, .now), note: receipt.merchant, receiptKey: key,
                            sourceMerchant: receipt.merchant.isEmpty ? nil : receipt.merchant)
     }
 }

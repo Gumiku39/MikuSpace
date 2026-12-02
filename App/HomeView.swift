@@ -103,6 +103,7 @@ struct HomeView: View {
         }
         let draft = item.draft(in: store.data)
         if item.canAutoSave, item.receipt.eligible, item.receipt.transactionID != nil,
+           let paidAt = item.receipt.paidAt, paidAt <= Date.now,
            draft.cents > 0, draft.categoryID != nil, !draft.note.isEmpty {
             if await store.change({ $0.transactions.append(draft) }) {
                 store.message = "已记入" + (store.data.categories.first { $0.id == draft.categoryID }?.name ?? "支出")
