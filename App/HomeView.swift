@@ -18,33 +18,33 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 0) {
                 header
+                SectionRule().padding(.top, 10)
                 if store.loadFailed {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("数据暂时无法打开").font(.title2.bold())
                         Button("打开备份设置") { destination = .settings }
                     }
+                    .padding(.vertical, 20)
                 } else if store.hasLoaded {
                     let modules = (store.data.homeLayout ?? HomeLayout()).visible
                     TimelineView(.periodic(from: .now, by: 60)) { time in
-                        VStack(alignment: .leading, spacing: 28) {
+                        VStack(alignment: .leading, spacing: 0) {
                             ForEach(modules) { module in
                                 if module != modules.first { SectionRule() }
-                                switch module {
-                                case .todos: TodaySection(now: time.date) { destination = .tasks }
-                                case .countdowns:
-                                    CountdownHomeSection(now: time.date) { destination = .countdowns }
-                                case .spending: SpendingHomeSection(now: time.date) { destination = .spending }
-                                }
+                                homeSection(module, now: time.date)
+                                    .padding(.vertical, 14)
                             }
                             if modules.isEmpty {
                                 Button("在设置中显示首页模块") { destination = .settings }
+                                    .padding(.vertical, 20)
                             }
                         }
                     }
                 } else {
                     ProgressView().accessibilityLabel("正在读取记录")
+                        .padding(.vertical, 20)
                 }
             }
             .padding(.horizontal, 24)
@@ -159,17 +159,28 @@ struct HomeView: View {
         receiptAwaitingKey = nil
     }
 
+    @ViewBuilder
+    private func homeSection(_ module: HomeModule, now: Date) -> some View {
+        switch module {
+        case .todos: TodaySection(now: now) { destination = .tasks }
+        case .countdowns: CountdownHomeSection(now: now) { destination = .countdowns }
+        case .spending: SpendingHomeSection(now: now) { destination = .spending }
+        }
+    }
+
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Text("Miku Space")
-                .font(.largeTitle.bold())
+                .font(.title.bold())
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             Button {
                 destination = .settings
             } label: {
-                Image(systemName: "gearshape")
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(.secondary)
                     .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("设置")
             Menu {
@@ -178,7 +189,12 @@ struct HomeView: View {
                 Button("记一笔", systemImage: "yensign.circle") { destination = .newTransaction }
             } label: {
                 Image(systemName: "plus")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.black)
+                    .padding(8)
+                    .background(SpaceStyle.homeAccent, in: Circle())
                     .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("新增")
             .disabled(!store.hasLoaded || store.loadFailed)

@@ -2,46 +2,146 @@ import SwiftUI
 
 struct SpendingHomeSection: View {
     @Environment(SpaceStore.self) private var store
-    let now: Date
     @State private var editsBudget = false
     @State private var editsEntry: LedgerEntry?
+    let now: Date
     let details: () -> Void
 
     var body: some View {
         let report = store.data.monthlyReport(for: now)
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("本月消费").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Spacer()
+        let categoryNames = Dictionary(uniqueKeysWithValues: store.data.categories.map { ($0.id, $0.name) })
+        VStack(alignment: .leading, spacing: 12) {
+            HomeSectionHeader(title: "本月消费") {
                 ReceiptPhotoButton()
             }
-            BudgetSummary(report: report)
-            if let daily = report.dailyBudget(on: now) {
-                HStack {
-                    Text("今日余额")
-                    Spacer()
-                    Text(Money.display(daily.remaining)).font(.title2.bold()).monospacedDigit()
-                        .foregroundStyle(daily.overage > 0 ? Color.orange : SpaceStyle.accent)
-                }
-                Text("每日参考 \(Money.display(daily.target)) · 今日已花 \(Money.display(daily.spent))")
-                    .font(.footnote).foregroundStyle(.secondary)
-                if daily.overage > 0 {
-                    Text("今日已超出 \(Money.display(daily.overage))").font(.footnote).foregroundStyle(.orange)
-                }
-            } else {
-                Button("设置月预算") { editsBudget = true }
+            HomeBudgetOverview(report: report, daily: report.dailyBudget(on: now)) {
+                editsBudget = true
             }
-            ForEach(report.records.filter { $0.kind == .expense }.prefix(3)) { entry in
-                Button { editsEntry = entry } label: {
-                    LabeledContent(entry.note.isEmpty ? "支出" : entry.note, value: "−" + Money.display(entry.cents))
-                        .frame(minHeight: 44)
-                }.buttonStyle(.plain)
+            let expenses = report.records.filter { $0.kind == .expense }.prefix(3)
+            ForEach(expenses) { entry in
+                Button {
+                    editsEntry = entry
+                } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(entry.note.isEmpty ? "支出" : entry.note).font(.body.weight(.medium))
+                            let category = entry.categoryID.flatMap { categoryNames[$0] } ?? "未分类"
+                            Text("\(category) · \(entry.channel.title)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Text("−" + Money.display(entry.cents))
+                            .font(.body.weight(.medium))
+                            .monospacedDigit()
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .frame(minHeight: 52)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
             }
             SectionRule()
-            SectionLink(title: "分类明细", action: details)
+            SectionLink(title: "消费明细", action: details)
         }
         .sheet(isPresented: $editsBudget) { NavigationStack { BudgetEditor() } }
         .sheet(item: $editsEntry) { entry in NavigationStack { TransactionEditor(transaction: entry) } }
+    }
+}
+
+private struct HomeBudgetOverview: View {
+    @ScaledMetric(relativeTo: .title) private var spendingSize: CGFloat = 33
+    @ScaledMetric(relativeTo: .title2) private var allowanceSize: CGFloat = 29
+    let report: MonthlyReport
+    let daily: DailyBudget?
+    let editBudget: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 18) {
+                    monthSpending.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    todayAllowance.fixedSize(horizontal: true, vertical: false)
+                        .frame(minWidth: 130, alignment: .leading)
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    monthSpending
+                    todayAllowance
+                }
+            }
+            if let budget = report.budgetCents, let remaining = report.remainingCents {
+                SectionRule()
+                budgetProgress(budget: budget, remaining: remaining)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SpaceStyle.homeSurface, in: RoundedRectangle(cornerRadius: 15))
+        .overlay {
+            RoundedRectangle(cornerRadius: 15).strokeBorder(Color.white.opacity(0.09))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .accessibilityIdentifier("home-budget-overview")
+    }
+
+    private var monthSpending: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("本月已花").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            Text(Money.display(report.expenseCents))
+                .font(.system(size: spendingSize, weight: .semibold))
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var todayAllowance: some View {
+        if let daily {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(daily.overage == 0 ? "今天还能花" : "今日超支")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Text(Money.display(daily.overage == 0 ? daily.remaining : daily.overage))
+                    .font(.system(size: allowanceSize, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(daily.overage == 0 ? SpaceStyle.homeAccent : .orange)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("每日参考 \(Money.display(daily.target))，今日已花 \(Money.display(daily.spent))")
+        } else {
+            Button("设置月预算", action: editBudget)
+                .font(.subheadline)
+                .foregroundStyle(SpaceStyle.homeAccent)
+                .frame(minHeight: 44)
+                .buttonStyle(.plain)
+        }
+    }
+
+    private func budgetProgress(budget: Int64, remaining: Int64) -> some View {
+        let remainingLabel = remaining >= 0 ? "剩余" : "超支"
+        let balance = "\(remainingLabel) \(Money.display(abs(remaining)))"
+        return VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    Text("月预算 \(Money.display(budget))")
+                    Spacer(minLength: 0)
+                    Text(balance)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("月预算 \(Money.display(budget))")
+                    Text(balance)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(remaining >= 0 ? Color.secondary : .orange)
+            .monospacedDigit()
+            if let fraction = report.budgetFraction {
+                ProgressView(value: fraction)
+                    .tint(remaining >= 0 ? SpaceStyle.homeAccent : .orange)
+                    .accessibilityLabel("本月预算使用比例")
+            }
+        }
     }
 }
 
