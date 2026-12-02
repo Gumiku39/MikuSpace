@@ -53,3 +53,72 @@ struct Receipt {
             && !["退款", "待支付", "已关闭", "转账", "已取消", "收入"].contains(where: compact.contains)
     }
 }
+
+/// One completed transaction read from an image by DeepSeek.
+struct DeepSeekReceipt: Decodable {
+    enum Result: String, Decodable {
+        case expense, income, refund, multiple, unsupported
+    }
+
+    let result: Result
+    let amount: String?
+    let currency: String?
+    let merchant: String?
+    let item: String?
+    let categoryID: UUID?
+    let channel: PaymentChannel?
+    let paidAt: String?
+    let transactionID: String?
+
+    var reference: String? {
+        guard result != .refund,
+              let channel, channel == .wechat || channel == .alipay,
+              let transactionID,
+              transactionID.range(of: #"^[A-Za-z0-9_-]{10,64}$"#, options: .regularExpression) != nil else {
+            return nil
+        }
+        return channel.rawValue + ":" + transactionID
+    }
+
+    func draft(
+        categories: [SpendingCategory],
+        key: String,
+        now: Date = .now,
+        timeZone: TimeZone = .current
+    ) -> (entry: LedgerEntry, warning: String?)? {
+        guard result == .expense || result == .income || result == .refund,
+              currency == nil || currency == "CNY" else { return nil }
+        let kind: TransactionKind = result == .expense ? .expense : .income
+        let cents = currency == "CNY" ? amount.flatMap { Money.parse($0) } : nil
+        let date = transactionDate(in: timeZone).flatMap { $0 <= now ? $0 : nil }
+        let category = categories.first { $0.id == categoryID && $0.kind == kind }
+        let merchant = String((self.merchant ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        let item = (self.item ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = [result == .refund ? "退款" : "", merchant, item == merchant ? "" : item]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        let entry = LedgerEntry(
+            kind: kind, cents: cents ?? 0, categoryID: category?.id, channel: channel ?? .other,
+            date: date ?? now, note: String(note.prefix(500)), receiptKey: key,
+            sourceMerchant: merchant.isEmpty ? nil : merchant
+        )
+        var missing: [String] = []
+        if cents == nil { missing.append("实付金额") }
+        if date == nil { missing.append("交易日期（暂显示今天）") }
+        let warning = missing.isEmpty ? nil : "请核对：" + missing.joined(separator: "、")
+        return (entry, warning)
+    }
+
+    private func transactionDate(in timeZone: TimeZone) -> Date? {
+        guard let paidAt else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.isLenient = false
+        for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+            formatter.dateFormat = format
+            if let date = formatter.date(from: paidAt), formatter.string(from: date) == paidAt { return date }
+        }
+        return nil
+    }
+}

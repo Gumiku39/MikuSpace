@@ -7,21 +7,27 @@ struct TransactionEditor: View {
     @State private var amount: String
     @State private var deletes = false
     let original: LedgerEntry?
+    let receiptWarning: String?
 
     init(transaction: LedgerEntry? = nil) {
         original = transaction
+        receiptWarning = nil
         _draft = State(initialValue: transaction ?? LedgerEntry())
         _amount = State(initialValue: transaction.map { Money.input($0.cents) } ?? "")
     }
 
-    init(receipt: LedgerEntry) {
+    init(receipt: LedgerEntry, receiptWarning: String? = nil) {
         original = nil
+        self.receiptWarning = receiptWarning
         _draft = State(initialValue: receipt)
         _amount = State(initialValue: receipt.cents > 0 ? Money.input(receipt.cents) : "")
     }
 
     var body: some View {
         Form {
+            if let receiptWarning {
+                Text(receiptWarning).font(.footnote).foregroundStyle(.orange)
+            }
             Section("金额") {
                 Picker("类型", selection: $draft.kind) {
                     ForEach(TransactionKind.allCases) { kind in Text(kind.title).tag(kind) }

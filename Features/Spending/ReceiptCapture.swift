@@ -1,19 +1,15 @@
 import AppIntents
 import CryptoKit
-import ImageIO
 import PhotosUI
 import SwiftUI
-import Vision
 
 struct CapturedReceipt: Identifiable {
     let id = UUID()
     let receipt: Receipt
     let key: String
-    let canAutoSave: Bool
 
-    init(text: String, canAutoSave: Bool) {
+    init(text: String) {
         receipt = Receipt(text: text)
-        self.canAutoSave = canAutoSave
         if let reference = receipt.transactionID {
             key = receipt.channel.rawValue + ":" + reference
         } else {
@@ -42,41 +38,31 @@ struct CapturedReceipt: Identifiable {
 
 @MainActor @Observable
 final class ReceiptInbox {
-    static let shared = ReceiptInbox()
-    var pending: [CapturedReceipt] = []
-
-    func enqueue(_ text: String, trusted: Bool) {
-        guard !text.isEmpty, text.utf8.count <= 65536 else { return }
-        let item = CapturedReceipt(text: text, canAutoSave: trusted)
-        if !pending.contains(where: { $0.key == item.key }) { pending.append(item) }
-    }
-}
-
-enum ReceiptOCR {
-    static func text(in bytes: Data) async throws -> String {
-        try await Task.detached(priority: .userInitiated) {
-            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                            kCGImageSourceThumbnailMaxPixelSize: 3200,
-                                            kCGImageSourceCreateThumbnailWithTransform: true]
-            guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-                throw CaptureError.image
-            }
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["zh-Hans", "en-US"]
-            try VNImageRequestHandler(cgImage: image).perform([request])
-            let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-            guard !text.isEmpty, text.utf8.count <= 65536 else { throw CaptureError.text }
-            return text
-        }.value
-    }
-
-    enum CaptureError: LocalizedError {
-        case image, text
-        var errorDescription: String? {
-            self == .image ? "图片无法读取，请选择支付截图。" : "未识别到可用文字，请选择单笔支付详情截图。"
+    struct Request: Identifiable {
+        enum Input {
+            case image(Data)
+            case legacy(CapturedReceipt)
         }
+
+        let id = UUID()
+        let input: Input
+    }
+
+    static let shared = ReceiptInbox()
+    var pending: [Request] = []
+
+    func enqueue(image: Data) {
+        guard !image.isEmpty else { return }
+        pending.append(Request(input: .image(image)))
+    }
+
+    func enqueue(legacyText: String) {
+        guard !legacyText.isEmpty, legacyText.utf8.count <= 65_536 else { return }
+        pending.append(Request(input: .legacy(CapturedReceipt(text: legacyText))))
+    }
+
+    func remove(_ id: UUID) {
+        pending.removeAll { $0.id == id }
     }
 }
 
@@ -87,8 +73,9 @@ struct CapturePaymentIntent: AppIntent {
     var screenshot: IntentFile
 
     @MainActor func perform() async throws -> some IntentResult {
-        let text = try await ReceiptOCR.text(in: screenshot.data)
-        ReceiptInbox.shared.enqueue(text, trusted: true)
+        let image = screenshot.data
+        guard !image.isEmpty else { throw DeepSeekScanError.image }
+        ReceiptInbox.shared.enqueue(image: image)
         return .result()
     }
 }
@@ -99,8 +86,8 @@ struct ReceiptPhotoButton: View {
     @State private var loading = false
 
     var body: some View {
-        PhotosPicker(selection: $photo, matching: .images) {
-            Label(loading ? "识别中" : "识别截图", systemImage: "text.viewfinder")
+        PhotosPicker(selection: $photo, matching: .images, preferredItemEncoding: .current) {
+            Label(loading ? "读取截图" : "识别截图", systemImage: "text.viewfinder")
                 .font(.subheadline).frame(minHeight: 44)
         }
         .disabled(loading)
@@ -110,13 +97,70 @@ struct ReceiptPhotoButton: View {
             Task {
                 defer { photo = nil; loading = false }
                 do {
-                    guard let bytes = try await item.loadTransferable(type: Data.self) else {
-                        throw ReceiptOCR.CaptureError.image
+                    guard let bytes = try await item.loadTransferable(type: Data.self), !bytes.isEmpty else {
+                        throw DeepSeekScanError.image
                     }
-                    let text = try await ReceiptOCR.text(in: bytes)
-                    ReceiptInbox.shared.enqueue(text, trusted: true)
+                    ReceiptInbox.shared.enqueue(image: bytes)
                 } catch { store.report(error) }
             }
         }
     }
+}
+
+struct ReceiptAPISettings: View {
+    @Environment(SpaceStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var key = ""
+    @State private var configured = false
+    var onSaved: (() -> Void)? = nil
+
+    var body: some View {
+        Form {
+            Section {
+                if configured { LabeledContent("API Key", value: "已设置") }
+                SecureField(configured ? "输入新的 API Key" : "DeepSeek API Key", text: $key)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } footer: {
+                Text("识别截图时会将原图发送给 DeepSeek。API 按量计费，密钥保存在本机钥匙串。")
+            }
+            if configured {
+                Section {
+                    Button("移除 API Key", role: .destructive) {
+                        do {
+                            try DeepSeekKey.remove()
+                            configured = false
+                            key = ""
+                        } catch { store.report(error) }
+                    }
+                }
+            }
+        }
+        .navigationTitle("DeepSeek 扫账单")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if onSaved != nil {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存") {
+                    do {
+                        try DeepSeekKey.save(trimmedKey)
+                        onSaved?()
+                        dismiss()
+                    } catch { store.report(error) }
+                }
+                .disabled(trimmedKey.isEmpty || trimmedKey.contains(where: \.isWhitespace))
+            }
+        }
+        .task {
+            do { configured = try DeepSeekKey.read() != nil }
+            catch { store.report(error) }
+        }
+        .modifier(EditFeedback())
+    }
+
+    private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 }

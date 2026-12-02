@@ -131,6 +131,37 @@ final class SpaceTests: XCTestCase {
         XCTAssertNil(Receipt(text: "￥12.80\n￥6.50").cents)
         XCTAssertFalse(Receipt(text: "付款成功\n退款成功\n￥12.80").eligible)
     }
+
+    func testDeepSeekReceiptUsesExactAmountAndOnlyMatchingCategories() throws {
+        let category = SpendingCategory(name: "餐饮", kind: .expense)
+        let json = """
+            {"result":"expense","currency":"CNY","amount":"12.80","merchant":"学校食堂",
+             "item":"午餐","channel":"wechat","paidAt":"2026-01-15 12:35:00",
+             "transactionID":"123456789001","categoryID":"\(category.id.uuidString)"}
+            """
+        let receipt = try JSONDecoder().decode(DeepSeekReceipt.self, from: Data(json.utf8))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let parsed = try XCTUnwrap(receipt.draft(categories: [category], key: "test", now: now))
+        XCTAssertEqual(parsed.entry.cents, 1_280)
+        XCTAssertEqual(parsed.entry.categoryID, category.id)
+        XCTAssertEqual(parsed.entry.note, "学校食堂 · 午餐")
+        XCTAssertEqual(receipt.reference, "wechat:123456789001")
+        XCTAssertNil(parsed.warning)
+        let wrongKind = SpendingCategory(id: category.id, name: "餐饮", kind: .income)
+        XCTAssertNil(receipt.draft(categories: [wrongKind], key: "test", now: now)?.entry.categoryID)
+    }
+
+    func testDeepSeekReceiptLeavesAmbiguousAmountBlankAndRejectsOtherCurrencies() throws {
+        let input = #"{"result":"expense","currency":"CNY","paidAt":"2026-02-30"}"#
+        let receipt = try JSONDecoder().decode(DeepSeekReceipt.self, from: Data(input.utf8))
+        let parsed = try XCTUnwrap(receipt.draft(categories: [], key: "test"))
+        XCTAssertEqual(parsed.entry.cents, 0)
+        XCTAssertNotNil(parsed.warning)
+        let foreign = #"{"result":"expense","currency":"JPY","amount":"1200"}"#
+        let foreignReceipt = try JSONDecoder().decode(DeepSeekReceipt.self, from: Data(foreign.utf8))
+        XCTAssertNil(foreignReceipt.draft(categories: [], key: "test"))
+    }
+
     func testVersionOneHistorySurvivesOpeningAndSavingInNewVersion() throws {
         // Frozen document in the shipping 1.0 format, independent of the current encoder.
         let original = #"""
