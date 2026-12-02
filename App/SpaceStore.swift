@@ -11,6 +11,7 @@ private actor SpacePersistence {
 
     func load() throws -> Snapshot? { try file.load() }
     func recoveryPoint() throws -> Snapshot? { try file.recoveryPoint() }
+    func publishWidget(from data: SpaceData) { SpaceWidgetBridge.publish(data) }
     func save(_ data: SpaceData) throws { try file.save(data) }
 
     func restore(_ incoming: Snapshot, current: SpaceData?) throws {
@@ -41,6 +42,7 @@ final class SpaceStore {
                 data = snapshot.data
             }
             notifications.update(from: data)
+            await refreshWidget()
         } catch {
             loadFailed = true
             message = "无法读取数据。你可以在设置中导入备份恢复。"
@@ -58,8 +60,12 @@ final class SpaceStore {
             try mutation(&candidate)
             try await persistence.save(candidate)
             let remindersChanged = candidate.todos != data.todos || candidate.countdowns != data.countdowns
+                || candidate.subscriptions != data.subscriptions
+            let widgetChanged = candidate.todos != data.todos || candidate.countdowns != data.countdowns
+                || candidate.transactions != data.transactions || candidate.monthlyBudgetCents != data.monthlyBudgetCents
             data = candidate
             if remindersChanged { notifications.update(from: candidate) }
+            if widgetChanged { await refreshWidget() }
             return true
         } catch {
             report(error)
@@ -77,11 +83,16 @@ final class SpaceStore {
             data = snapshot.data
             loadFailed = false
             notifications.update(from: data)
+            await refreshWidget()
             return true
         } catch {
             report(error)
             return false
         }
+    }
+
+    func refreshWidget() async {
+        await persistence.publishWidget(from: data)
     }
 
     func report(_ error: Error) {

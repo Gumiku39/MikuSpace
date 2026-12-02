@@ -11,7 +11,7 @@ struct SpaceReminder: Equatable, Sendable {
 }
 
 extension SpaceData {
-    func plannedReminders(after now: Date) -> [SpaceReminder] {
+    func plannedReminders(after now: Date, calendar: Calendar = .current) -> [SpaceReminder] {
         let tasks = todos.compactMap { todo -> SpaceReminder? in
             guard todo.completedAt == nil, let date = todo.reminderAt, date > now else { return nil }
             return SpaceReminder(
@@ -26,7 +26,8 @@ extension SpaceData {
                 title: event.title, body: "重要事项提醒", date: date
             )
         }
-        return Array((tasks + events).sorted { lhs, rhs in
+        let renewals = (subscriptions ?? []).flatMap { $0.reminders(after: now, calendar: calendar) }
+        return Array((tasks + events + renewals).sorted { lhs, rhs in
             lhs.date == rhs.date ? lhs.id < rhs.id : lhs.date < rhs.date
         }.prefix(SpaceReminder.limit))
     }

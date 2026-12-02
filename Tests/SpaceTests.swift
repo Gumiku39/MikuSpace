@@ -253,4 +253,61 @@ final class SpaceTests: XCTestCase {
         XCTAssertEqual(try file.load()?.data, next)
     }
 
+
+    func testRememberedMerchantCategoryOverridesPredictionForSameDirection() {
+        var data = SpaceData.fresh()
+        let life = data.categories.first { $0.name == "生活" }!.id
+        let food = data.categories.first { $0.name == "餐饮" }!.id
+        let predicted = LedgerEntry(cents: 1200, categoryID: life, sourceMerchant: " Campus　CAFE ")
+        var corrected = predicted
+        corrected.categoryID = food
+        data.rememberMerchantCategory(for: corrected, replacing: predicted)
+        let future = LedgerEntry(cents: 900, categoryID: life, sourceMerchant: "campus cafe")
+        XCTAssertEqual(data.applyingMerchantCategory(to: future).categoryID, food)
+        let income = LedgerEntry(kind: .income, cents: 900, sourceMerchant: "campus cafe")
+        XCTAssertEqual(data.applyingMerchantCategory(to: income), income)
+
+        var cleared = corrected
+        cleared.categoryID = nil
+        data.rememberMerchantCategory(for: cleared, replacing: corrected)
+        XCTAssertNil(data.applyingMerchantCategory(to: future).categoryID)
+    }
+
+    func testMonthlySubscriptionKeepsEndOfMonthAnchorAndRecordsOnlyOnce() throws {
+        let jan = calendar.date(from: DateComponents(year: 2028, month: 1, day: 31))!
+        let feb = calendar.date(from: DateComponents(year: 2028, month: 2, day: 29))!
+        let mar = calendar.date(from: DateComponents(year: 2028, month: 3, day: 31))!
+        let item = Subscription(name: "测试订阅", cents: 2_099, firstRenewal: jan)
+        XCTAssertEqual(item.upcoming(on: feb, calendar: calendar), feb)
+        XCTAssertEqual(item.upcoming(on: feb.addingTimeInterval(86_400), calendar: calendar), mar)
+        let reminders = item.reminders(after: jan, calendar: calendar)
+        XCTAssertEqual(calendar.dateComponents([.month, .day, .hour], from: reminders.first!.date),
+                       DateComponents(month: 2, day: 26, hour: 9))
+        var data = SpaceData.fresh()
+        data.saveSubscription(item)
+        try data.recordRenewal(for: item.id, due: feb, paidOn: feb, cents: 1_999, now: feb, calendar: calendar)
+        XCTAssertThrowsError(try data.recordRenewal(for: item.id, due: feb, paidOn: feb, cents: 1_999,
+                                                    now: feb, calendar: calendar))
+        XCTAssertEqual(data.transactions.map(\.cents), [1_999])
+        XCTAssertEqual(data.subscriptions?.first?.upcoming(on: feb, calendar: calendar), mar)
+        let restored = try Snapshot.decode(Snapshot(data: data).encoded())
+        XCTAssertEqual(restored.data.subscriptions, data.subscriptions)
+    }
+
+    func testWidgetDashboardProjectsTomorrowAndMatchesLedgerBudget() {
+        let today = calendar.date(from: DateComponents(year: 2026, month: 8, day: 10))!
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today)!
+        var data = SpaceData.fresh()
+        data.todos = [Todo(title: "今天要做"), Todo(title: "明天提交", dueDate: tomorrow)]
+        data.countdowns = [Countdown(title: "今天的截止事项", targetDate: today)]
+        data.monthlyBudgetCents = 22_000
+        data.transactions = [LedgerEntry(cents: 200, date: today)]
+        let entries = data.widgetDashboards(starting: today, calendar: calendar)
+        XCTAssertEqual(entries.count, 7)
+        XCTAssertEqual(entries[0].taskCount, 1)
+        XCTAssertEqual(entries[0].deadline?.destination, .countdowns)
+        XCTAssertEqual(entries[0].budgetBalance, 800)
+        XCTAssertEqual(entries[1].taskCount, 2)
+        XCTAssertEqual(entries[1].deadline?.title, "明天提交")
+    }
 }

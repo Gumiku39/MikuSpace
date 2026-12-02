@@ -124,3 +124,32 @@ enum Money {
         return "\(cents / 100)\(separator)\(remainder < 10 ? "0" : "")\(remainder)"
     }
 }
+
+extension SpaceData {
+    func widgetDashboards(starting now: Date, calendar: Calendar = .current) -> [WidgetDashboard] {
+        let today = calendar.startOfDay(for: now)
+        let unfinished = orderedTodos.filter { $0.completedAt == nil }
+        let countdowns = upcomingCountdowns(at: today, calendar: calendar)
+        var months: [Date: MonthlyReport] = [:]
+        return (0..<7).compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today),
+                  let month = calendar.dateInterval(of: .month, for: day)?.start else { return nil }
+            if months[month] == nil { months[month] = monthlyReport(for: day, calendar: calendar) }
+            let budget = months[month]?.dailyBudget(on: day, calendar: calendar)
+            let count = unfinished.lazy.filter { item in
+                item.dueDate.map { calendar.startOfDay(for: $0) <= day } ?? true
+            }.count
+            let task = unfinished.first { item in item.dueDate.map { calendar.startOfDay(for: $0) >= day } ?? false }
+            let event = countdowns.first { calendar.startOfDay(for: $0.targetDate) >= day }
+            let deadline: WidgetDashboard.Deadline?
+            if let task, let due = task.dueDate,
+               event.map({ due <= $0.targetDate }) ?? true {
+                deadline = .init(title: task.title, date: due, destination: .tasks)
+            } else {
+                deadline = event.map { .init(title: $0.title, date: $0.targetDate, destination: .countdowns) }
+            }
+            return WidgetDashboard(day: day, taskCount: count, deadline: deadline,
+                                   budgetBalance: budget.map { $0.remaining - $0.overage })
+        }
+    }
+}

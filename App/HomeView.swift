@@ -11,7 +11,7 @@ struct HomeView: View {
     private let inbox = ReceiptInbox.shared
 
     private enum Destination: String, Identifiable {
-        case tasks, countdowns, spending, settings, newTask, newCountdown, newTransaction, receipt, receiptSettings
+        case tasks, countdowns, spending, subscriptions, settings, newTask, newCountdown, newTransaction, receipt, receiptSettings
         var id: Self { self }
     }
 
@@ -64,7 +64,17 @@ struct HomeView: View {
         .background(Color.black.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .onOpenURL { url in
-            guard url.scheme == "mikuspace", url.host == "receipt", let encoded = url.fragment,
+            guard url.scheme == "mikuspace" else { return }
+            if url.host == "widget", destination == nil, store.message == nil, !store.isWriting {
+                switch url.path {
+                case "/tasks": destination = .tasks
+                case "/countdowns": destination = .countdowns
+                case "/spending": destination = .spending
+                default: break
+                }
+                return
+            }
+            guard url.host == "receipt", let encoded = url.fragment,
                   encoded.utf8.count < 90000, let bytes = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters),
                   let text = String(data: bytes, encoding: .utf8) else { return }
             inbox.enqueue(legacyText: text)
@@ -89,6 +99,7 @@ struct HomeView: View {
                 case .tasks: TodoList()
                 case .countdowns: CountdownList()
                 case .spending: SpendingView()
+                case .subscriptions: SubscriptionList()
                 case .settings: SettingsView()
                 case .newTask: TodoEditor()
                 case .newCountdown: CountdownEditor()
@@ -136,13 +147,14 @@ struct HomeView: View {
                     .map { String(format: "%02x", $0) }.joined()
                 review = batch.review(imageKey: imageKey, categories: store.data.categories)
             }
-            guard !review.drafts.isEmpty else { throw DeepSeekScanError.unsupported }
+            let categorizedReview = review.applyingMerchantCategories(from: store.data)
+            guard !categorizedReview.drafts.isEmpty else { throw DeepSeekScanError.unsupported }
             inbox.remove(request.id)
-            if review.newDrafts(excluding: store.data.transactions).isEmpty {
+            if categorizedReview.newDrafts(excluding: store.data.transactions).isEmpty {
                 store.message = "截图中的账单已经记录过。"
                 return
             }
-            receiptReview = review
+            receiptReview = categorizedReview
             destination = .receipt
         } catch {
             guard !Task.isCancelled else { return }
@@ -162,7 +174,9 @@ struct HomeView: View {
         switch module {
         case .todos: TodaySection(now: now) { destination = .tasks }
         case .countdowns: CountdownHomeSection(now: now) { destination = .countdowns }
-        case .spending: SpendingHomeSection(now: now) { destination = .spending }
+        case .spending:
+            SpendingHomeSection(now: now, details: { destination = .spending },
+                                subscriptions: { destination = .subscriptions })
         }
     }
 

@@ -7,10 +7,12 @@ struct TransactionEditor: View {
     @State private var amount: String
     @State private var deletes = false
     let original: LedgerEntry?
+    let originalCategoryEntry: LedgerEntry?
     let receiptWarning: String?
 
     init(transaction: LedgerEntry? = nil) {
         original = transaction
+        originalCategoryEntry = transaction
         receiptWarning = nil
         _draft = State(initialValue: transaction ?? LedgerEntry())
         _amount = State(initialValue: transaction.map { Money.input($0.cents) } ?? "")
@@ -18,6 +20,7 @@ struct TransactionEditor: View {
 
     init(receipt: LedgerEntry, receiptWarning: String? = nil) {
         original = nil
+        originalCategoryEntry = receipt
         self.receiptWarning = receiptWarning
         _draft = State(initialValue: receipt)
         _amount = State(initialValue: receipt.cents > 0 ? Money.input(receipt.cents) : "")
@@ -63,6 +66,9 @@ struct TransactionEditor: View {
                 try data.importReceiptEntries([transaction])
             } else {
                 data.transactions.upsert(transaction)
+            }
+            if let originalCategoryEntry {
+                data.rememberMerchantCategory(for: transaction, replacing: originalCategoryEntry)
             }
         }) { dismiss() }
     }

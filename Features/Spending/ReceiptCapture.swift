@@ -116,6 +116,7 @@ struct ReceiptReviewView: View {
         var amount: String
         var included = true
         let warning: String?
+        let original: LedgerEntry
 
         var id: UUID { entry.id }
         var title: String { entry.note.isEmpty ? "交易明细" : entry.note }
@@ -140,7 +141,7 @@ struct ReceiptReviewView: View {
         duplicates = review.drafts.count - drafts.count
         _rows = State(initialValue: drafts.map { draft in
             Row(entry: draft.entry, amount: draft.entry.cents > 0 ? Money.input(draft.entry.cents) : "",
-                warning: draft.warning)
+                warning: draft.warning, original: draft.entry)
         })
     }
 
@@ -206,7 +207,12 @@ struct ReceiptReviewView: View {
         .toolbar {
             EditActions(canSave: !selected.isEmpty && entries.count == selected.count && !store.isWriting) {
                 Task {
-                    if await store.change({ try $0.importReceiptEntries(entries) }) { dismiss() }
+                    if await store.change({ data in
+                        try data.importReceiptEntries(entries)
+                        for (row, entry) in zip(selected, entries) {
+                            data.rememberMerchantCategory(for: entry, replacing: row.original)
+                        }
+                    }) { dismiss() }
                 }
             }
         }

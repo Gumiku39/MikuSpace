@@ -2,7 +2,7 @@ import Foundation
 
 enum SpaceError: LocalizedError, Equatable {
     case invalidBackup, unsupportedVersion(Int), tooLarge, invalidRecords
-    case categoryInUse, duplicateCategory
+    case categoryInUse, duplicateCategory, renewalAlreadyRecorded
 
     var errorDescription: String? {
         switch self {
@@ -11,6 +11,7 @@ enum SpaceError: LocalizedError, Equatable {
         case .tooLarge: "数据超过当前版本支持的大小。"
         case .invalidRecords: "数据包含无效记录，未保存更改。"
         case .categoryInUse: "这个分类仍被账单使用。请先调整对应账单的分类。"
+        case .renewalAlreadyRecorded: "本期扣费已经记录，或已进入下一个账期。"
         case .duplicateCategory: "同类型里已经有这个分类。"
         }
     }
@@ -61,7 +62,8 @@ struct Snapshot: Codable, Equatable, Sendable {
 extension SpaceData {
     func validate() throws {
         guard todos.count <= 20_000, countdowns.count <= 10_000,
-              transactions.count <= 100_000, categories.count <= 500 else {
+              transactions.count <= 100_000, categories.count <= 500,
+              (subscriptions?.count ?? 0) <= 1_000, (merchantCategories?.count ?? 0) <= 20_000 else {
             throw SpaceError.tooLarge
         }
         if let layout = homeLayout {
@@ -80,6 +82,14 @@ extension SpaceData {
               monthlyBudgetCents.map({ (1...Money.maximumCents).contains($0) }) ?? true else {
             throw SpaceError.invalidRecords
         }
+        let renewals = subscriptions ?? []
+        guard Set(renewals.map(\.id)).count == renewals.count,
+              renewals.allSatisfy({
+                  Self.validTitle($0.name) && (1...Money.maximumCents).contains($0.cents)
+                      && (0...30).contains($0.noticeDays)
+                      && abs($0.firstRenewal.timeIntervalSince1970) < 254_000_000_000
+                      && ($0.lastRecordedRenewal.map { abs($0.timeIntervalSince1970) < 254_000_000_000 } ?? true)
+              }) else { throw SpaceError.invalidRecords }
         var namesByKind: [TransactionKind: Set<String>] = [:]
         for category in categories {
             guard Self.validTitle(category.name) else { throw SpaceError.invalidRecords }
@@ -115,5 +125,6 @@ extension SpaceData {
             throw SpaceError.categoryInUse
         }
         categories.removeAll { $0.id == id }
+        merchantCategories = merchantCategories?.filter { $0.value.categoryID != id }
     }
 }
