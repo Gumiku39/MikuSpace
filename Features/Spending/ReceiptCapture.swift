@@ -87,8 +87,11 @@ struct ReceiptPhotoButton: View {
 
     var body: some View {
         PhotosPicker(selection: $photo, matching: .images, preferredItemEncoding: .current) {
-            Label(loading ? "读取截图" : "识别截图", systemImage: "text.viewfinder")
-                .font(.subheadline).frame(minHeight: 44)
+            Label(loading ? "读取截图" : "扫账单", systemImage: "viewfinder")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(SpaceStyle.homeAccent)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .disabled(loading)
         .onChange(of: photo) { _, item in

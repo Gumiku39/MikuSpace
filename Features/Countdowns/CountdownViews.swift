@@ -9,49 +9,108 @@ struct CountdownHomeSection: View {
 
     var body: some View {
         let events = store.data.upcomingCountdowns(at: now)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("重要倒计时").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Spacer()
+        let visibleEvents = events.prefix(expanded ? events.count : 1)
+        VStack(alignment: .leading, spacing: 10) {
+            HomeSectionHeader(title: "重要倒计时") {
                 if events.count > 1 {
-                    Button(expanded ? "收起" : "共 \(events.count) 项 ⌄") { expanded.toggle() }
-                }
-                Button("全部", action: showAll)
-                    .font(.subheadline)
-                    .frame(minHeight: 44)
-            }
-            ForEach(events.prefix(expanded ? events.count : 1)) { event in
-                Button {
-                    selected = event
-                } label: {
-                    ViewThatFits(in: .horizontal) {
-                        HStack {
-                            Text(event.title).font(.title3).fixedSize()
-                            Spacer()
-                            CountdownDays(event: event, now: now, prominent: true)
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(event.title).font(.title3)
-                            CountdownDays(event: event, now: now, prominent: true)
-                        }
+                    Button {
+                        expanded.toggle()
+                    } label: {
+                        HomeActionLabel(
+                            title: expanded ? "收起" : "共 \(events.count) 项",
+                            symbol: expanded ? "chevron.up" : "chevron.down"
+                        )
                     }
-                    .frame(minHeight: 54)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(expanded ? "收起倒计时" : "展开 \(events.count) 项倒计时")
+                    .accessibilityIdentifier("home-countdown-expand")
+                } else {
+                    allButton
                 }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
             }
             if events.isEmpty {
                 Text("暂无临近事项").foregroundStyle(.secondary).frame(minHeight: 44)
+            }
+            ForEach(visibleEvents) { event in
+                Button {
+                    selected = event
+                } label: {
+                    HomeCountdownRow(event: event, now: now)
+                }
+                .buttonStyle(.plain)
+                if event.id != visibleEvents.last?.id { SectionRule() }
+            }
+            if expanded && events.count > 1 {
+                allButton.frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .sheet(item: $selected) { event in
             NavigationStack { CountdownDetail(id: event.id) }
         }
     }
+
+    private var allButton: some View {
+        Button(action: showAll) {
+            HomeActionLabel(title: "全部", symbol: "chevron.right")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("全部倒计时")
+    }
+}
+
+private struct HomeCountdownRow: View {
+    @ScaledMetric(relativeTo: .body) private var tileWidth: CGFloat = 44
+    @ScaledMetric(relativeTo: .body) private var tileHeight: CGFloat = 51
+    let event: Countdown
+    let now: Date
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                eventDescription.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                CountdownDays(event: event, now: now, prominent: true)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                eventDescription
+                CountdownDays(event: event, now: now, prominent: true)
+            }
+        }
+        .foregroundStyle(.primary)
+        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var eventDescription: some View {
+        let date = event.targetDate
+        let locale = Locale(identifier: "zh_CN")
+        let day = Calendar.current.component(.day, from: date)
+        return HStack(spacing: 14) {
+            VStack(spacing: 2) {
+                Text(date.formatted(.dateTime.month().locale(locale)))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(day.formatted(.number.precision(.integerLength(2))))
+                    .font(.title3.weight(.medium))
+                    .monospacedDigit()
+            }
+            .frame(width: tileWidth, height: tileHeight)
+            .background(SpaceStyle.homeSurface, in: RoundedRectangle(cornerRadius: 9))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(date.formatted(.dateTime.month().day().locale(locale)))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(event.title).font(.body.weight(.medium))
+                Text(date.formatted(.dateTime.weekday(.wide).locale(locale)))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
 }
 
 struct CountdownDays: View {
+    @ScaledMetric(relativeTo: .largeTitle) private var figureSize: CGFloat = 49
     let event: Countdown
     let now: Date
     var prominent = false
@@ -59,16 +118,17 @@ struct CountdownDays: View {
     var body: some View {
         let days = event.daysRemaining(at: now)
         if days == 0 {
-            Text("今天").font(prominent ? .title2.bold() : .headline).foregroundStyle(SpaceStyle.accent)
+            Text("今天").font(prominent ? .title2.bold() : .headline)
+                .foregroundStyle(prominent ? SpaceStyle.homeAccent : SpaceStyle.accent)
         } else if days < 0 {
             Text("已过 \(abs(days)) 天").foregroundStyle(.secondary)
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(days.formatted())
-                    .font(prominent ? .largeTitle.bold() : .headline)
+                    .font(prominent ? .system(size: figureSize, weight: .semibold) : .headline)
                     .monospacedDigit()
-                    .foregroundStyle(SpaceStyle.accent)
-                Text("天").font(.subheadline)
+                    .foregroundStyle(prominent ? SpaceStyle.homeAccent : SpaceStyle.accent)
+                Text("天").font(.subheadline).foregroundStyle(.secondary)
             }
             .fixedSize()
             .accessibilityLabel("还有 \(days) 天")

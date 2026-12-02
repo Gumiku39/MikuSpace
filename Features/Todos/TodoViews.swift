@@ -8,20 +8,20 @@ struct TodaySection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("今日待办").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("查看全部", action: showAll)
-                    .font(.subheadline)
-                    .frame(minHeight: 44)
+            HomeSectionHeader(title: "今日待办") {
+                Button(action: showAll) {
+                    HomeActionLabel(title: "全部", symbol: "chevron.right")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("全部待办")
             }
             let todos = store.data.todayTodos(at: now).prefix(5)
             if todos.isEmpty {
                 Text("今天没有待办").foregroundStyle(.secondary).frame(minHeight: 44)
             }
             ForEach(todos) { todo in
-                TodoRow(todo: todo, now: now) { selection = todo }
-                if todos.last?.id != todo.id { SectionRule().padding(.leading, 48) }
+                TodoRow(todo: todo, now: now, onHome: true) { selection = todo }
+                if todos.last?.id != todo.id { SectionRule().padding(.leading, 31) }
             }
         }
         .sheet(item: $selection) { todo in
@@ -75,10 +75,11 @@ struct TodoRow: View {
     @Environment(SpaceStore.self) private var store
     let todo: Todo
     let now: Date
+    var onHome = false
     let edit: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: onHome ? 0 : 8) {
             Button {
                 Task { await store.toggle(todo) }
             } label: {
@@ -97,16 +98,17 @@ struct TodoRow: View {
                         Text(todo.title)
                             .strikethrough(todo.completedAt != nil)
                             .foregroundStyle(todo.completedAt == nil ? .primary : .secondary)
-                        if let due = todo.dueDate, !Calendar.current.isDate(due, inSameDayAs: now) {
-                            Text(due.formatted(.dateTime.month().day()))
+                            .fontWeight(onHome ? .medium : .regular)
+                        if let detail {
+                            Text(detail)
                                 .font(.caption)
-                                .foregroundStyle(due < now && todo.completedAt == nil ? Color.orange : SpaceStyle.secondary)
+                                .foregroundStyle(isOverdue ? Color.orange : SpaceStyle.secondary)
                         }
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: onHome ? (detail == nil ? 50 : 60) : 44)
                 .contentShape(Rectangle())
             }
             .contextMenu {
@@ -120,5 +122,23 @@ struct TodoRow: View {
             }
         }
         .buttonStyle(.plain)
+        .padding(.leading, onHome ? -13 : 0)
+    }
+
+    private var detail: String? {
+        let calendar = Calendar.current
+        if let due = todo.dueDate, !calendar.isDate(due, inSameDayAs: now) {
+            return due.formatted(.dateTime.month().day())
+        }
+        if onHome, let reminder = todo.reminderAt, calendar.isDate(reminder, inSameDayAs: now) {
+            let time = reminder.formatted(.dateTime.hour().minute().locale(Locale(identifier: "zh_CN")))
+            return time + " 提醒"
+        }
+        return nil
+    }
+
+    private var isOverdue: Bool {
+        guard let due = todo.dueDate, todo.completedAt == nil else { return false }
+        return due < Calendar.current.startOfDay(for: now)
     }
 }

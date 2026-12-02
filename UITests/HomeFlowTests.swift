@@ -6,6 +6,9 @@ final class HomeFlowTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         app.launch()
+        XCTAssertTrue(app.buttons["全部待办"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["重要倒计时"].exists)
+        XCTAssertTrue(app.buttons["扫账单"].exists)
         let name = "Task-" + String(UUID().uuidString.prefix(6))
         app.buttons["新增"].tap()
         app.buttons["新建待办"].tap()
