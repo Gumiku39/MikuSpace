@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>点“添加位置”时获取一次当前位置，保存到你的足迹地图。</string>
+	<string>点“定位到我”时获取一次当前位置，帮助你在足迹地图上选点。</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

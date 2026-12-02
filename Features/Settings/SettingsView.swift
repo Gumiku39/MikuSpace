@@ -38,6 +38,7 @@ struct SettingsView: View {
                 LabeledContent("桌面小组件", value: DashboardFile.url != nil ? "可共享数据" : "未获得共享权限")
             }
             Section("消费") {
+                NavigationLink("期初余额") { OpeningBalanceEditor() }.disabled(store.loadFailed || busy)
                 NavigationLink("DeepSeek 扫账单") { ReceiptAPISettings() }
                 NavigationLink("订阅续费") { SubscriptionList() }.disabled(store.loadFailed || busy)
             }

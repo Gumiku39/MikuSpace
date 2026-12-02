@@ -139,3 +139,38 @@ struct BudgetEditor: View {
         .modifier(EditFeedback())
     }
 }
+
+struct OpeningBalanceEditor: View {
+    @Environment(SpaceStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var amount = ""
+
+    private var cents: Int64? {
+        amount.isEmpty ? 0 : Money.parse(amount, allowsZero: true)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("期初余额（元）", text: $amount)
+                    .keyboardType(.decimalPad)
+                    .accessibilityIdentifier("opening-balance-amount")
+            } footer: {
+                Text("填写第一笔流水之前账户里已有的金额。账本余额等于期初余额加收入减支出。留空按 0 元计算。")
+            }
+        }
+        .navigationTitle("期初余额")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { amount = store.data.openingBalanceCents.map { Money.input($0) } ?? "" }
+        .toolbar {
+            EditActions(canSave: cents != nil && !store.isWriting) {
+                guard let cents else { return }
+                Task {
+                    if await store.change({ $0.openingBalanceCents = cents == 0 ? nil : cents }) { dismiss() }
+                }
+            }
+        }
+        .interactiveDismissDisabled(store.isWriting)
+        .modifier(EditFeedback())
+    }
+}

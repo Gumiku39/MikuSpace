@@ -64,8 +64,24 @@ final class HomeFlowTests: XCTestCase {
         let entry = app.buttons["足迹地图"]
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
         entry.tap()
-        XCTAssertTrue(app.buttons["footprint-add"].waitForExistence(timeout: 8))
+        let add = app.buttons["footprint-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["足迹地图"].exists)
+
+        add.tap()
+        let save = app.buttons["footprint-save-pick"]
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["footprint-locate"].exists)
+        app.buttons["footprint-cancel-pick"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["位置已保存"].exists)
+
+        add.tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        save.tap()
+        XCTAssertTrue(app.staticTexts["位置已保存"].waitForExistence(timeout: 6))
+        XCTAssertTrue(add.exists)
+
         app.buttons["返回首页"].tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
     }

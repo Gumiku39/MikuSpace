@@ -88,6 +88,7 @@ struct SpaceData: Codable, Equatable, Sendable {
     var transactions: [LedgerEntry] = []
     var categories: [SpendingCategory] = []
     var monthlyBudgetCents: Int64? = nil
+    var openingBalanceCents: Int64? = nil
     var merchantCategories: [String: MerchantCategoryPreference]? = nil
     var subscriptions: [Subscription]? = nil
     var footprints: [Footprint]? = nil

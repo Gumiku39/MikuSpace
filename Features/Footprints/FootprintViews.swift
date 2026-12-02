@@ -9,6 +9,8 @@ struct FootprintMapScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var locator = FootprintLocator()
+    @State private var viewport = FootprintViewport()
+    @State private var isPicking = false
     @State private var locationRequest: UUID?
     @State private var focusedID: UUID?
     @State private var undoID: UUID?
@@ -18,13 +20,18 @@ struct FootprintMapScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            FootprintMap(points: store.data.footprints ?? [], focusedID: focusedID, selectedID: selection?.id,
-                         reduceMotion: reduceMotion) { id in
+            FootprintMap(points: store.data.footprints ?? [], viewport: viewport, isPicking: isPicking,
+                         focusedID: focusedID, selectedID: selection?.id, reduceMotion: reduceMotion) { id in
                 selection = store.data.footprints?.first { $0.id == id }
+            }
+            .overlay {
+                if isPicking { crosshair }
             }
             .ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .bottom) {
-                if let undoID {
+                if isPicking {
+                    pickerActions
+                } else if let undoID {
                     HStack(spacing: 8) {
                         Label("位置已保存", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(SpaceStyle.homeAccent)
@@ -45,8 +52,9 @@ struct FootprintMapScreen: View {
         .background(.black)
         .preferredColorScheme(.dark)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: undoID)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isPicking)
         .task(id: locationRequest) {
-            if locationRequest != nil { await addCurrentPosition() }
+            if let locationRequest { await centerOnCurrentPosition(for: locationRequest) }
         }
         .task(id: undoID) {
             guard let undoID else { return }
@@ -82,27 +90,39 @@ struct FootprintMapScreen: View {
     }
 
     private var header: some View {
-        HomeSectionHeader(title: "足迹地图") {
-            Button {
-                locationRequest = UUID()
-            } label: {
-                if locationRequest != nil {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.small).tint(.black).accessibilityHidden(true)
-                        Text("定位中…")
+        HomeSectionHeader(title: isPicking ? "选择位置" : "足迹地图") {
+            if isPicking {
+                Button {
+                    locationRequest = UUID()
+                } label: {
+                    if locationRequest != nil {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small).accessibilityHidden(true)
+                            Text("定位中…")
+                        }
+                    } else {
+                        Label("定位到我", systemImage: "location")
                     }
-                } else {
+                }
+                .buttonStyle(HomeActionButtonStyle())
+                .disabled(locationRequest != nil || store.isWriting)
+                .accessibilityIdentifier("footprint-locate")
+            } else {
+                Button {
+                    isPicking = true
+                } label: {
                     Label("添加位置", systemImage: "plus")
                 }
+                .buttonStyle(HomeActionButtonStyle(prominent: true))
+                .disabled(store.isWriting)
+                .accessibilityIdentifier("footprint-add")
             }
-            .buttonStyle(HomeActionButtonStyle(prominent: true))
-            .disabled(locationRequest != nil || store.isWriting)
-            .accessibilityIdentifier("footprint-add")
         }
         .padding(.leading, 50)
         .overlay(alignment: .topLeading) {
             Button {
-                dismiss()
+                if isPicking { cancelPicking() }
+                else { dismiss() }
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.body.weight(.semibold))
@@ -110,29 +130,82 @@ struct FootprintMapScreen: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("返回首页")
+            .disabled(store.isWriting)
+            .accessibilityLabel(isPicking ? "返回足迹地图" : "返回首页")
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
     }
 
-    private func addCurrentPosition() async {
-        defer { locationRequest = nil }
+    private var crosshair: some View {
+        Image(systemName: "scope")
+            .font(.system(size: 32, weight: .semibold))
+            .foregroundStyle(SpaceStyle.homeAccent)
+            .shadow(color: .black.opacity(0.9), radius: 2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .transition(.opacity)
+    }
+
+    private var pickerActions: some View {
+        VStack(spacing: 5) {
+            Text("拖动或缩放地图，让准星对准要保存的位置")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 14) {
+                Button("取消", action: cancelPicking)
+                    .buttonStyle(HomeActionButtonStyle())
+                    .accessibilityIdentifier("footprint-cancel-pick")
+                Button("保存位置") {
+                    Task { await saveSelectedPosition() }
+                }
+                .buttonStyle(HomeActionButtonStyle(prominent: true))
+                .disabled(locationRequest != nil || store.isWriting)
+                .accessibilityIdentifier("footprint-save-pick")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 9)
+        .padding(.bottom, 5)
+        .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 28)
+        .transition(.opacity)
+    }
+
+    private func cancelPicking() {
+        guard !store.isWriting else { return }
+        locationRequest = nil
+        isPicking = false
+    }
+
+    private func centerOnCurrentPosition(for request: UUID) async {
+        defer {
+            if locationRequest == request { locationRequest = nil }
+        }
         do {
             let coordinate = try await locator.currentPosition()
             try Task.checkCancellation()
-            let point = Footprint(latitude: coordinate.latitude, longitude: coordinate.longitude)
-            if await store.change({ $0.addFootprint(point) }) {
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
-                focusedID = point.id
-                undoID = point.id
-            }
+            guard isPicking, locationRequest == request else { return }
+            viewport.center(on: coordinate)
         } catch is CancellationError {
             return
         } catch let error as FootprintLocationError {
-            locationError = error
+            if locationRequest == request { locationError = error }
         } catch {
-            store.report(error)
+            if locationRequest == request { store.report(error) }
+        }
+    }
+
+    private func saveSelectedPosition() async {
+        guard isPicking, !store.isWriting, let coordinate = viewport.crosshairCoordinate else { return }
+        let point = Footprint(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        if await store.change({ $0.addFootprint(point) }) {
+            isPicking = false
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            focusedID = point.id
+            undoID = point.id
         }
     }
 
@@ -150,6 +223,7 @@ private struct FootprintDetail: View {
     @FocusState private var noteFocused: Bool
     @State private var detent: PresentationDetent
     @State private var editing = false
+    @State private var editingColor = false
     @State private var note = ""
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var photo: UIImage?
@@ -186,6 +260,7 @@ private struct FootprintDetail: View {
                                 .textSelection(.enabled)
                         }
                         actions(for: point)
+                        colorButton(for: point)
                     }
                 }
                 .padding(20)
@@ -197,6 +272,11 @@ private struct FootprintDetail: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(SpaceStyle.homeSurface)
         .interactiveDismissDisabled(store.isWriting || isLoading || editing)
+        .sheet(isPresented: $editingColor) {
+            if let point {
+                NavigationStack { FootprintColorEditor(id: point.id, color: point.color) }
+            }
+        }
         .task(id: point?.photoID) { await loadPhoto() }
         .onChange(of: selectedPhoto) { _, item in
             guard let item else { return }
@@ -268,6 +348,22 @@ private struct FootprintDetail: View {
         }
     }
 
+    private func colorButton(for point: Footprint) -> some View {
+        Button {
+            editingColor = true
+        } label: {
+            HStack(spacing: 7) {
+                Circle().fill(Color(uiColor: (point.color ?? .mint).uiColor))
+                    .frame(width: 14, height: 14)
+                    .overlay { Circle().strokeBorder(.white.opacity(0.3)) }
+                    .accessibilityHidden(true)
+                Text("标记颜色")
+            }
+        }
+        .buttonStyle(HomeActionButtonStyle())
+        .disabled(isLoading || store.isWriting)
+    }
+
     private var noteEditor: some View {
         VStack(alignment: .leading, spacing: 12) {
             TextField("写点什么", text: $note, axis: .vertical)
@@ -327,6 +423,39 @@ private struct FootprintDetail: View {
         } catch {
             store.report(error)
         }
+    }
+}
+
+private struct FootprintColorEditor: View {
+    @Environment(SpaceStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var color: Color
+    let id: UUID
+
+    init(id: UUID, color: FootprintColor?) {
+        self.id = id
+        _color = State(initialValue: Color(uiColor: (color ?? .mint).uiColor))
+    }
+
+    var body: some View {
+        Form {
+            ColorPicker("颜色", selection: $color, supportsOpacity: false)
+            Button("恢复默认薄荷绿") { color = Color(uiColor: FootprintColor.mint.uiColor) }
+        }
+        .navigationTitle("标记颜色")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            EditActions(canSave: !store.isWriting && FootprintColor(pickerColor: color) != nil) {
+                guard let selected = FootprintColor(pickerColor: color) else { return }
+                Task {
+                    if await store.change({ try $0.editFootprint(id) { $0.color = selected == .mint ? nil : selected } }) {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .interactiveDismissDisabled(store.isWriting)
+        .modifier(EditFeedback())
     }
 }
 
