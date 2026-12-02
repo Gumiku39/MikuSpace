@@ -3,6 +3,12 @@ set -euo pipefail
 mkdir -p build
 xcodebuild -version
 xcrun simctl list devices available -j > build/simulators.json
+
+boot_simulator() {
+  xcrun simctl boot "$1" 2>/dev/null || true
+  xcrun simctl bootstatus "$1" -b
+}
+
 for family in iPhone iPad; do
   udid=$(python3 - "$family" <<'PY'
 import json
@@ -24,6 +30,7 @@ if not options:
 print(max(options)[2])
 PY
 )
+  boot_simulator "$udid"
   if [[ "$family" == iPhone ]]; then
     # Install the released version and create a real completed task before updating.
     baseline=e9338fff26fcc9c061ea5cd3a994f73431fd680e
@@ -35,14 +42,18 @@ PY
       -derivedDataPath build/PreviousVersion test
     bundle=com.gugumiku.mikuspace
     relative="Library/Application Support/MikuSpace/space.json"
-    cp "$(xcrun simctl get_app_container "$udid" "$bundle" data)/$relative" build/history-v1.json
+    boot_simulator "$udid"
+    data_dir=$(xcrun simctl get_app_container "$udid" "$bundle" data)
+    cp "$data_dir/$relative" build/history-v1.json
   fi
   xcodebuild -project MikuSpace.xcodeproj -scheme MikuSpace \
     -destination "platform=iOS Simulator,id=$udid" \
     -parallel-testing-enabled NO -derivedDataPath build/DerivedData \
     -resultBundlePath "build/$family.xcresult" test
   if [[ "$family" == iPhone ]]; then
-    current="$(xcrun simctl get_app_container "$udid" "$bundle" data)/$relative"
+    boot_simulator "$udid"
+    data_dir=$(xcrun simctl get_app_container "$udid" "$bundle" data)
+    current="$data_dir/$relative"
     python3 - build/history-v1.json "$current" <<'PYTHON'
 import json
 import sys
