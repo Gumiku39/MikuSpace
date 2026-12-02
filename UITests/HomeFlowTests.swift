@@ -54,4 +54,19 @@ final class HomeFlowTests: XCTestCase {
         }
         XCTAssertFalse(app.buttons["全部倒计时"].exists)
     }
+
+    @MainActor
+    func testFootprintMapOpensFromHomeAndCanReturn() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+
+        let entry = app.buttons["足迹地图"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        entry.tap()
+        XCTAssertTrue(app.buttons["footprint-add"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["足迹地图"].exists)
+        app.buttons["返回首页"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+    }
 }

@@ -1,0 +1,216 @@
+import MapKit
+import SwiftUI
+
+extension Footprint {
+    var coordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+}
+
+struct FootprintMap: UIViewRepresentable {
+    let points: [Footprint]
+    let focusedID: UUID?
+    let selectedID: UUID?
+    let reduceMotion: Bool
+    let select: (UUID) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> MKMapView {
+        let map = MKMapView()
+        let style = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+        style.pointOfInterestFilter = .excludingAll
+        map.preferredConfiguration = style
+        map.overrideUserInterfaceStyle = .dark
+        map.isPitchEnabled = false
+        map.isRotateEnabled = false
+        map.register(FootprintMarker.self, forAnnotationViewWithReuseIdentifier: FootprintMarker.reuseID)
+        if let latest = points.max(by: { $0.savedAt < $1.savedAt }) {
+            map.setRegion(MKCoordinateRegion(center: latest.coordinate,
+                latitudinalMeters: 9_000, longitudinalMeters: 9_000), animated: false)
+        } else {
+            map.setVisibleMapRect(.world, animated: false)
+        }
+        map.delegate = context.coordinator
+        return map
+    }
+
+    func updateUIView(_ map: MKMapView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.select = select
+        if coordinator.points != points {
+            coordinator.updatePoints(points, on: map)
+        }
+        if selectedID == nil {
+            for selected in map.selectedAnnotations {
+                map.deselectAnnotation(selected, animated: false)
+            }
+        }
+        if focusedID != coordinator.focusedID {
+            coordinator.focusedID = focusedID
+            coordinator.highlightID = reduceMotion ? nil : focusedID
+            if let id = focusedID, let annotation = coordinator.annotations[id] {
+                let center = MKMapPoint(annotation.coordinate)
+                if map.region.span.latitudeDelta > 0.35 || !map.visibleMapRect.contains(center) {
+                    map.setRegion(MKCoordinateRegion(center: annotation.coordinate,
+                        latitudinalMeters: 3_500, longitudinalMeters: 3_500), animated: !reduceMotion)
+                }
+            }
+        }
+        if let id = coordinator.highlightID, let annotation = coordinator.annotations[id],
+           let marker = map.view(for: annotation) as? FootprintMarker {
+            coordinator.highlightID = nil
+            marker.flash()
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, @preconcurrency MKMapViewDelegate {
+        var select: ((UUID) -> Void)?
+        var points: [Footprint] = []
+        var annotations: [UUID: FootprintAnnotation] = [:]
+        var focusedID: UUID?
+        var highlightID: UUID?
+        private var diameter = 8.0
+
+        func updatePoints(_ points: [Footprint], on map: MKMapView) {
+            self.points = points
+            let present = Set(points.map(\.id))
+            for id in annotations.keys.filter({ !present.contains($0) }) {
+                if let annotation = annotations.removeValue(forKey: id) { map.removeAnnotation(annotation) }
+            }
+            var insertions: [FootprintAnnotation] = []
+            for point in points {
+                if let annotation = annotations[point.id], annotation.coordinate.latitude == point.latitude,
+                   annotation.coordinate.longitude == point.longitude, annotation.savedAt == point.savedAt { continue }
+                if let previous = annotations[point.id] { map.removeAnnotation(previous) }
+                let annotation = FootprintAnnotation(point: point)
+                annotations[point.id] = annotation
+                insertions.append(annotation)
+            }
+            updateDiameter(of: map)
+            map.addAnnotations(insertions)
+        }
+
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+            updateDiameter(of: mapView)
+        }
+
+        private func updateDiameter(of map: MKMapView) {
+            guard map.bounds.width > 0 else { return }
+            let scale = map.visibleMapRect.size.width / Double(map.bounds.width)
+            let metersPerPoint = scale * MKMetersPerMapPointAtLatitude(map.centerCoordinate.latitude)
+            let next = Footprint.markerDiameter(metersPerPoint: metersPerPoint)
+            guard abs(next - diameter) > 0.05 else { return }
+            diameter = next
+            for case let item as FootprintAnnotation in map.annotations(in: map.visibleMapRect) {
+                (map.view(for: item) as? FootprintMarker)?.setDiameter(next)
+            }
+        }
+
+        func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            guard let point = annotation as? FootprintAnnotation else { return nil }
+            let marker = mapView.dequeueReusableAnnotationView(withIdentifier: FootprintMarker.reuseID, for: point)
+            guard let marker = marker as? FootprintMarker else { return nil }
+            marker.setDiameter(diameter)
+            marker.accessibilityLabel = "足迹，" + point.savedAt.formatted(date: .abbreviated, time: .shortened)
+            marker.accessibilityIdentifier = "footprint-marker"
+            return marker
+        }
+
+        func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
+            if let point = view.annotation as? FootprintAnnotation { select?(point.id) }
+        }
+
+        func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
+            for case let marker as FootprintMarker in views {
+                marker.setDiameter(diameter)
+                if let point = marker.annotation as? FootprintAnnotation, point.id == highlightID {
+                    highlightID = nil
+                    marker.flash()
+                }
+            }
+        }
+    }
+}
+
+final class FootprintAnnotation: NSObject, MKAnnotation {
+    let id: UUID
+    let savedAt: Date
+    @objc dynamic var coordinate: CLLocationCoordinate2D
+
+    init(point: Footprint) {
+        id = point.id
+        savedAt = point.savedAt
+        coordinate = point.coordinate
+        super.init()
+    }
+}
+
+private final class FootprintMarker: MKAnnotationView {
+    static let reuseID = "FootprintMarker"
+    private let dot = UIView()
+    private let ring = UIView()
+    private var diameter: CGFloat = 8
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        bounds = CGRect(x: 0, y: 0, width: 44, height: 44)
+        canShowCallout = false
+        clusteringIdentifier = nil
+        displayPriority = .required
+        collisionMode = .circle
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        let mint = UIColor(red: 0.62, green: 0.89, blue: 0.83, alpha: 1)
+        dot.backgroundColor = mint
+        dot.layer.borderColor = UIColor.black.withAlphaComponent(0.38).cgColor
+        dot.layer.borderWidth = 0.75
+        dot.isUserInteractionEnabled = false
+        ring.layer.borderColor = mint.cgColor
+        ring.layer.borderWidth = 1.25
+        ring.isUserInteractionEnabled = false
+        ring.isHidden = true
+        addSubview(ring)
+        addSubview(dot)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        dot.layer.removeAnimation(forKey: "footprint-pulse")
+        ring.isHidden = true
+    }
+
+    func setDiameter(_ value: Double) {
+        diameter = CGFloat(value)
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        dot.bounds.size = CGSize(width: diameter, height: diameter)
+        dot.center = center
+        dot.layer.cornerRadius = diameter / 2
+        let outer = diameter + 7
+        ring.frame = CGRect(x: center.x - outer / 2, y: center.y - outer / 2, width: outer, height: outer)
+        ring.layer.cornerRadius = outer / 2
+    }
+
+    override func setSelected(_ selected: Bool, animated: Bool) {
+        super.setSelected(selected, animated: animated)
+        ring.isHidden = !selected
+    }
+
+    func flash() {
+        let pulse = CAKeyframeAnimation(keyPath: "transform.scale")
+        pulse.values = [1, 1.65, 1]
+        pulse.keyTimes = [0, 0.36, 1]
+        pulse.duration = 0.44
+        pulse.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
+        dot.layer.add(pulse, forKey: "footprint-pulse")
+    }
+}

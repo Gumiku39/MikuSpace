@@ -100,7 +100,7 @@ struct SettingsView: View {
             let data = snapshot.data
             Text("""
                 \(snapshot.savedAt.formatted(date: .abbreviated, time: .shortened))
-                \(data.todos.count) 条待办、\(data.countdowns.count) 个倒计时、\(data.transactions.count) 笔账单、\(data.subscriptions?.count ?? 0) 项订阅。替换前会保留本机数据的恢复点。
+                \(data.todos.count) 条待办、\(data.countdowns.count) 个倒计时、\(data.transactions.count) 笔账单、\(data.subscriptions?.count ?? 0) 项订阅、\(data.footprints?.count ?? 0) 条足迹。替换前会保留本机数据的恢复点。
                 """)
         }
         .interactiveDismissDisabled(busy)
@@ -112,9 +112,8 @@ struct SettingsView: View {
     private func prepareExport() async {
         isPreparing = true
         defer { isPreparing = false }
-        let snapshot = Snapshot(data: store.data)
         do {
-            let data = try await Task.detached { try snapshot.encoded() }.value
+            let data = try await store.exportBackup()
             document = BackupDocument(bytes: data)
             exports = true
         } catch {
@@ -130,7 +129,7 @@ struct SettingsView: View {
             let snapshot = try await Task.detached {
                 let hasAccess = url.startAccessingSecurityScopedResource()
                 defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
-                return try SnapshotFile.read(url)
+                return try SnapshotFile.readBackup(url)
             }.value
             confirm(snapshot)
         } catch {
