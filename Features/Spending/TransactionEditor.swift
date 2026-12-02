@@ -14,6 +14,12 @@ struct TransactionEditor: View {
         _amount = State(initialValue: transaction.map { Money.input($0.cents) } ?? "")
     }
 
+    init(receipt: LedgerEntry) {
+        original = nil
+        _draft = State(initialValue: receipt)
+        _amount = State(initialValue: receipt.cents > 0 ? Money.input(receipt.cents) : "")
+    }
+
     var body: some View {
         Form {
             Section("金额") {
@@ -50,7 +56,7 @@ struct TransactionEditor: View {
                 }
             }
         }
-        .navigationTitle(original == nil ? "记一笔" : "编辑账单")
+        .navigationTitle(original != nil ? "编辑账单" : (draft.receiptKey == nil ? "记一笔" : "核对支付明细"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             EditActions(canSave: Money.parse(amount) != nil && draft.note.count <= 2_000 && !store.isWriting) {

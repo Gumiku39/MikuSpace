@@ -108,4 +108,58 @@ final class SpaceTests: XCTestCase {
         XCTAssertEqual(queue.first?.title, "1")
         XCTAssertEqual(queue.last?.title, "60")
     }
+
+    func testDailyBudgetIncludesTodayAndRebalancesTomorrow() throws {
+        let today = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 4, day: 29)))
+        var state = SpaceData.fresh()
+        state.monthlyBudgetCents = 20001
+        state.transactions = [LedgerEntry(cents: 10000, date: today.addingTimeInterval(-86400)),
+                              LedgerEntry(cents: 1800, date: today)]
+        let daily = try XCTUnwrap(state.monthlyReport(for: today, calendar: calendar).dailyBudget(on: today, calendar: calendar))
+        XCTAssertEqual(daily.target, 5000)
+        XCTAssertEqual(daily.remaining, 3200)
+        let tomorrow = today.addingTimeInterval(86400)
+        XCTAssertEqual(state.monthlyReport(for: tomorrow, calendar: calendar).dailyBudget(on: tomorrow, calendar: calendar)?.target, 8201)
+    }
+
+    func testReceiptExtractsPaymentAndFlagsAmbiguity() {
+        let receipt = Receipt(text: "微信支付\n支付成功\n￥12.80\n收款方：学校食堂\n交易单号：123456789001")
+        XCTAssertEqual(receipt.cents, 1280)
+        XCTAssertEqual(receipt.merchant, "学校食堂")
+        XCTAssertTrue(receipt.eligible)
+        XCTAssertEqual(receipt.transactionID, "123456789001")
+        XCTAssertNil(Receipt(text: "￥12.80\n￥6.50").cents)
+        XCTAssertFalse(Receipt(text: "付款成功\n退款成功\n￥12.80").eligible)
+    }
+    func testVersionOneHistorySurvivesOpeningAndSavingInNewVersion() throws {
+        // Frozen document in the shipping 1.0 format, independent of the current encoder.
+        let original = #"""
+        {"version":1,"savedAt":100,"data":{
+          "homeLayout":{"order":["countdowns","todos","spending"],"hidden":["spending"]},
+          "todos":[{"id":"00000000-0000-4000-8000-000000000001","title":"交报告","notes":"打印两份","createdAt":10,"completedAt":30,"eventID":"00000000-0000-4000-8000-000000000002"}],
+          "countdowns":[{"id":"00000000-0000-4000-8000-000000000002","title":"期末考试","notes":"带学生证","targetDate":300}],
+          "transactions":[{"id":"00000000-0000-4000-8000-000000000003","kind":"expense","cents":1250,"categoryID":"00000000-0000-4000-8000-000000000004","channel":"wechat","date":20,"note":"午饭"}],
+          "categories":[{"id":"00000000-0000-4000-8000-000000000004","kind":"expense","name":"食堂"}],
+          "monthlyBudgetCents":150000}}
+        """#
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(original.utf8).write(to: directory.appendingPathComponent("space.json"))
+        let file = SnapshotFile(directory: directory)
+        let old = try XCTUnwrap(file.load()?.data)
+        XCTAssertEqual(old.todos.first?.title, "交报告")
+        XCTAssertNotNil(old.todos.first?.completedAt)
+        XCTAssertEqual(old.todos.first?.eventID, old.countdowns.first?.id)
+        XCTAssertEqual(old.transactions.first?.categoryID, old.categories.first?.id)
+        XCTAssertEqual(old.transactions.first?.cents, 1250)
+        XCTAssertNil(old.transactions.first?.receiptKey)
+        XCTAssertEqual(old.monthlyBudgetCents, 150000)
+        XCTAssertEqual(old.homeLayout?.visible, [.countdowns, .todos])
+        var next = old
+        next.transactions.append(LedgerEntry(cents: 860, note: "早饭", receiptKey: "new-receipt"))
+        try file.save(next)
+        XCTAssertEqual(try file.load()?.data, next)
+    }
+
 }

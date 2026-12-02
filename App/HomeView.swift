@@ -3,9 +3,12 @@ import SwiftUI
 struct HomeView: View {
     @Environment(SpaceStore.self) private var store
     @State private var destination: Destination?
+    @State private var receiptDraft: LedgerEntry?
+    @State private var routingReceipt = false
+    private let inbox = ReceiptInbox.shared
 
     private enum Destination: String, Identifiable {
-        case tasks, countdowns, spending, settings, newTask, newCountdown, newTransaction
+        case tasks, countdowns, spending, settings, newTask, newCountdown, newTransaction, receipt
         var id: Self { self }
     }
 
@@ -48,9 +51,20 @@ struct HomeView: View {
         }
         .background(Color.black.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .onOpenURL { url in
+            guard url.scheme == "mikuspace", url.host == "receipt", let encoded = url.fragment,
+                  encoded.utf8.count < 90000, let bytes = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters),
+                  let text = String(data: bytes, encoding: .utf8) else { return }
+            inbox.enqueue(text, trusted: false)
+        }
+        .task(id: canRoute ? inbox.pending.first?.id : nil) {
+            if canRoute { await routeReceipt() }
+        }
         .sheet(item: $destination) { item in
             NavigationStack {
                 switch item {
+                case .receipt:
+                    if let receiptDraft { TransactionEditor(receipt: receiptDraft) }
                 case .tasks: TodoList()
                 case .countdowns: CountdownList()
                 case .spending: SpendingView()
@@ -71,6 +85,34 @@ struct HomeView: View {
         } message: {
             Text(store.message ?? "")
         }
+    }
+
+    private var canRoute: Bool {
+        store.hasLoaded && !store.loadFailed && !store.isWriting && store.message == nil
+            && destination == nil && !routingReceipt
+    }
+
+    @MainActor private func routeReceipt() async {
+        guard canRoute, let item = inbox.pending.first else { return }
+        routingReceipt = true
+        defer { routingReceipt = false }
+        inbox.pending.removeFirst()
+        if store.data.transactions.contains(where: { $0.receiptKey == item.key }) {
+            store.message = "这笔支付已经记录过。"
+            return
+        }
+        let draft = item.draft(in: store.data)
+        if item.canAutoSave, item.receipt.eligible, item.receipt.transactionID != nil,
+           let paidAt = item.receipt.paidAt, paidAt <= Date.now,
+           draft.cents > 0, draft.categoryID != nil, !draft.note.isEmpty {
+            if await store.change({ $0.transactions.append(draft) }) {
+                store.message = "已记入" + (store.data.categories.first { $0.id == draft.categoryID }?.name ?? "支出")
+                    + " " + Money.display(draft.cents)
+                return
+            }
+        }
+        receiptDraft = draft
+        destination = .receipt
     }
 
     private var header: some View {

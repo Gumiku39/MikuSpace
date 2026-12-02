@@ -56,6 +56,8 @@ struct LedgerEntry: Codable, Equatable, Identifiable, Sendable {
     var channel = PaymentChannel.wechat
     var date = Date()
     var note = ""
+    var receiptKey: String? = nil
+    var sourceMerchant: String? = nil
 }
 
 enum HomeModule: String, Codable, Identifiable, CaseIterable, Sendable {

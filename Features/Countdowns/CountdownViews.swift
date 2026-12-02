@@ -2,20 +2,25 @@ import SwiftUI
 
 struct CountdownHomeSection: View {
     @Environment(SpaceStore.self) private var store
+    @State private var expanded = false
     @State private var selected: Countdown?
     let now: Date
     let showAll: () -> Void
 
     var body: some View {
+        let events = store.data.upcomingCountdowns(at: now)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("重要倒计时").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("查看全部", action: showAll)
+                if events.count > 1 {
+                    Button(expanded ? "收起" : "共 \(events.count) 项 ⌄") { expanded.toggle() }
+                }
+                Button("全部", action: showAll)
                     .font(.subheadline)
                     .frame(minHeight: 44)
             }
-            if let event = store.data.upcomingCountdowns(at: now).first {
+            ForEach(events.prefix(expanded ? events.count : 1)) { event in
                 Button {
                     selected = event
                 } label: {
@@ -35,7 +40,8 @@ struct CountdownHomeSection: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
-            } else {
+            }
+            if events.isEmpty {
                 Text("暂无临近事项").foregroundStyle(.secondary).frame(minHeight: 44)
             }
         }

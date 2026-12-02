@@ -24,9 +24,40 @@ if not options:
 print(max(options)[2])
 PY
 )
+  if [[ "$family" == iPhone ]]; then
+    # Install the released version and create a real completed task before updating.
+    baseline=e9338fff26fcc9c061ea5cd3a994f73431fd680e
+    old=$(mktemp -d)
+    git fetch --no-tags --depth=1 origin "$baseline"
+    git archive "$baseline" | tar -x -C "$old"
+    xcodebuild -project "$old/MikuSpace.xcodeproj" -scheme MikuSpace \
+      -destination "platform=iOS Simulator,id=$udid" -parallel-testing-enabled NO \
+      -derivedDataPath build/PreviousVersion test
+    bundle=com.gugumiku.mikuspace
+    relative="Library/Application Support/MikuSpace/space.json"
+    cp "$(xcrun simctl get_app_container "$udid" "$bundle" data)/$relative" build/history-v1.json
+  fi
   xcodebuild -project MikuSpace.xcodeproj -scheme MikuSpace \
     -destination "platform=iOS Simulator,id=$udid" \
     -parallel-testing-enabled NO -derivedDataPath build/DerivedData \
     -resultBundlePath "build/$family.xcresult" test
+  if [[ "$family" == iPhone ]]; then
+    current="$(xcrun simctl get_app_container "$udid" "$bundle" data)/$relative"
+    python3 - build/history-v1.json "$current" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+old, new = [json.loads(Path(path).read_bytes())["data"] for path in sys.argv[1:]]
+assert old["todos"] and any("completedAt" in row for row in old["todos"])
+for key in ("todos", "countdowns", "transactions", "categories"):
+    by_id = {row["id"]: row for row in new[key]}
+    for row in old[key]:
+        assert by_id[row["id"]] == row, (key, row["id"])
+assert len(new["todos"]) > len(old["todos"]), "New build did not save alongside history"
+print("Verified existing iPhone app data after 1.0 to 1.1 installation and a new write")
+PYTHON
+  fi
   xcrun simctl shutdown "$udid" || true
 done
+
