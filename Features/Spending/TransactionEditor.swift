@@ -28,33 +28,7 @@ struct TransactionEditor: View {
             if let receiptWarning {
                 Text(receiptWarning).font(.footnote).foregroundStyle(.orange)
             }
-            Section("金额") {
-                Picker("类型", selection: $draft.kind) {
-                    ForEach(TransactionKind.allCases) { kind in Text(kind.title).tag(kind) }
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: draft.kind) { _, _ in draft.categoryID = nil }
-                TextField("金额（元）", text: $amount)
-                    .keyboardType(.decimalPad)
-                    .accessibilityIdentifier("transaction-amount")
-                if !amount.isEmpty, Money.parse(amount) == nil {
-                    Text("请输入大于 0、最多两位小数的金额。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            Section("明细") {
-                Picker("消费分类", selection: $draft.categoryID) {
-                    Text("未分类").tag(UUID?.none)
-                    ForEach(store.data.categories.filter { $0.kind == draft.kind }) { category in
-                        Text(category.name).tag(Optional(category.id))
-                    }
-                }
-                Picker("支付渠道", selection: $draft.channel) {
-                    ForEach(PaymentChannel.allCases) { channel in Text(channel.title).tag(channel) }
-                }
-                DatePicker("日期", selection: $draft.date, in: ...Date.now, displayedComponents: .date)
-                TextField("备注", text: $draft.note, axis: .vertical).lineLimit(2...5)
-            }
+            TransactionFields(draft: $draft, amount: $amount, includesTime: draft.receiptKey != nil)
             if original != nil {
                 Section {
                     Button("删除账单", role: .destructive) { deletes = true }
@@ -83,7 +57,52 @@ struct TransactionEditor: View {
         var transaction = draft
         transaction.cents = cents
         transaction.note = transaction.note.trimmingCharacters(in: .whitespacesAndNewlines)
-        if await store.change({ $0.transactions.upsert(transaction) }) { dismiss() }
+        let isNewReceipt = original == nil && transaction.receiptKey != nil
+        if await store.change({ data in
+            if isNewReceipt {
+                try data.importReceiptEntries([transaction])
+            } else {
+                data.transactions.upsert(transaction)
+            }
+        }) { dismiss() }
+    }
+}
+
+struct TransactionFields: View {
+    @Environment(SpaceStore.self) private var store
+    @Binding var draft: LedgerEntry
+    @Binding var amount: String
+    var includesTime: Bool
+
+    var body: some View {
+        Section("金额") {
+            Picker("类型", selection: $draft.kind) {
+                ForEach(TransactionKind.allCases) { kind in Text(kind.title).tag(kind) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: draft.kind) { _, _ in draft.categoryID = nil }
+            TextField("金额（元）", text: $amount)
+                .keyboardType(.decimalPad)
+                .accessibilityIdentifier("transaction-amount")
+            if !amount.isEmpty, Money.parse(amount) == nil {
+                Text("请输入大于 0、最多两位小数的金额。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        Section("明细") {
+            Picker("消费分类", selection: $draft.categoryID) {
+                Text("未分类").tag(UUID?.none)
+                ForEach(store.data.categories.filter { $0.kind == draft.kind }) { category in
+                    Text(category.name).tag(Optional(category.id))
+                }
+            }
+            Picker("支付渠道", selection: $draft.channel) {
+                ForEach(PaymentChannel.allCases) { channel in Text(channel.title).tag(channel) }
+            }
+            DatePicker("日期", selection: $draft.date, in: ...Date.now,
+                       displayedComponents: includesTime ? [.date, .hourAndMinute] : .date)
+            TextField("备注", text: $draft.note, axis: .vertical).lineLimit(2...5)
+        }
     }
 }
 

@@ -65,14 +65,14 @@ struct DeepSeekReceipt: Decodable {
     let currency: String?
     let merchant: String?
     let item: String?
-    let categoryID: UUID?
-    let channel: PaymentChannel?
+    private let categoryID: String?
+    private let channel: String?
     let paidAt: String?
     let transactionID: String?
 
     var reference: String? {
         guard result != .refund,
-              let channel, channel == .wechat || channel == .alipay,
+              let channel = channel.flatMap(PaymentChannel.init(rawValue:)), channel == .wechat || channel == .alipay,
               let transactionID,
               transactionID.range(of: #"^[A-Za-z0-9_-]{10,64}$"#, options: .regularExpression) != nil else {
             return nil
@@ -91,13 +91,15 @@ struct DeepSeekReceipt: Decodable {
         let kind: TransactionKind = result == .expense ? .expense : .income
         let cents = currency == "CNY" ? amount.flatMap { Money.parse($0) } : nil
         let date = transactionDate(in: timeZone).flatMap { $0 <= now ? $0 : nil }
-        let category = categories.first { $0.id == categoryID && $0.kind == kind }
+        let requestedCategory = categoryID.flatMap(UUID.init(uuidString:))
+        let category = categories.first { $0.id == requestedCategory && $0.kind == kind }
         let merchant = String((self.merchant ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
         let item = (self.item ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let note = [result == .refund ? "退款" : "", merchant, item == merchant ? "" : item]
             .filter { !$0.isEmpty }.joined(separator: " · ")
         let entry = LedgerEntry(
-            kind: kind, cents: cents ?? 0, categoryID: category?.id, channel: channel ?? .other,
+            kind: kind, cents: cents ?? 0, categoryID: category?.id,
+            channel: channel.flatMap(PaymentChannel.init(rawValue:)) ?? .other,
             date: date ?? now, note: String(note.prefix(500)), receiptKey: key,
             sourceMerchant: merchant.isEmpty ? nil : merchant
         )
@@ -120,5 +122,92 @@ struct DeepSeekReceipt: Decodable {
             if let date = formatter.date(from: paidAt), formatter.string(from: date) == paidAt { return date }
         }
         return nil
+    }
+}
+
+struct ReceiptDraft: Identifiable {
+    let entry: LedgerEntry
+    let warning: String?
+
+    var id: UUID { entry.id }
+}
+
+struct ReceiptReview {
+    let drafts: [ReceiptDraft]
+    let isBatch: Bool
+    let reportedExpenseCents: Int64?
+    let skippedCount: Int
+
+    var recognizedExpenseCents: Int64 {
+        drafts.lazy.filter { $0.entry.kind == .expense }.reduce(0) { $0 + $1.entry.cents }
+    }
+
+    func newDrafts(excluding entries: [LedgerEntry]) -> [ReceiptDraft] {
+        var used = Set(entries.compactMap(\.receiptKey))
+        return drafts.filter { draft in
+            guard let key = draft.entry.receiptKey else { return true }
+            return used.insert(key).inserted
+        }
+    }
+}
+
+struct DeepSeekReceiptBatch: Decodable {
+    private struct Row: Decodable {
+        let receipt: DeepSeekReceipt?
+
+        init(from decoder: Decoder) throws {
+            receipt = try? DeepSeekReceipt(from: decoder)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case transactions, reportedExpenseTotal
+    }
+
+    private let transactions: [DeepSeekReceipt?]
+    private let reportedExpenseCents: Int64?
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        if values.contains(.transactions) {
+            transactions = try values.decode([Row].self, forKey: .transactions).map(\.receipt)
+        } else {
+            transactions = [try DeepSeekReceipt(from: decoder)]
+        }
+        let total = try? values.decode(String.self, forKey: .reportedExpenseTotal)
+        reportedExpenseCents = total.flatMap { Money.parse($0) }
+    }
+
+    func review(
+        imageKey: String, categories: [SpendingCategory], now: Date = .now, timeZone: TimeZone = .current
+    ) -> ReceiptReview {
+        let isBatch = transactions.count > 1 || reportedExpenseCents != nil
+        let drafts: [ReceiptDraft] = transactions.enumerated().compactMap { index, receipt in
+            guard let receipt else { return nil }
+            let key = receipt.reference ?? (isBatch ? "\(imageKey):\(index + 1)" : imageKey)
+            guard let parsed = receipt.draft(categories: categories, key: key, now: now, timeZone: timeZone) else {
+                return nil
+            }
+            return ReceiptDraft(entry: parsed.entry, warning: parsed.warning)
+        }
+        return ReceiptReview(drafts: drafts, isBatch: isBatch, reportedExpenseCents: reportedExpenseCents,
+                             skippedCount: transactions.count - drafts.count)
+    }
+}
+
+enum ReceiptImportError: LocalizedError {
+    case duplicate
+
+    var errorDescription: String? { "这笔账单已经记录过。请重新核对导入列表。" }
+}
+
+extension SpaceData {
+    mutating func importReceiptEntries(_ entries: [LedgerEntry]) throws {
+        var used = Set(transactions.compactMap(\.receiptKey))
+        guard entries.allSatisfy({ entry in
+            guard let key = entry.receiptKey else { return false }
+            return used.insert(key).inserted
+        }) else { throw ReceiptImportError.duplicate }
+        transactions.append(contentsOf: entries)
     }
 }

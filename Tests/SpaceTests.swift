@@ -162,6 +162,66 @@ final class SpaceTests: XCTestCase {
         XCTAssertNil(foreignReceipt.draft(categories: [], key: "test"))
     }
 
+    func testReceiptBatchMatchesDailyTotalWithoutImportingIt() throws {
+        let json = """
+            {"reportedExpenseTotal":"60.00","transactions":[
+              {"result":"expense","currency":"CNY","amount":"17.95","paidAt":"2026-09-12 19:27"},
+              {"result":"expense","currency":"CNY","amount":"31.10","paidAt":"2026-09-12 18:26"},
+              {"result":"expense","currency":"CNY","amount":"6.40","merchant":"服务商","paidAt":"2026-09-12 15:21"},
+              {"result":"expense","currency":"CNY","amount":"2.30","paidAt":"2026-09-12 12:45"},
+              {"result":"expense","currency":"CNY","amount":"2.25","merchant":"服务商","paidAt":"2026-09-12 10:18"}
+            ]}
+            """
+        let batch = try JSONDecoder().decode(DeepSeekReceiptBatch.self, from: Data(json.utf8))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let review = batch.review(imageKey: "image", categories: [], now: now, timeZone: calendar.timeZone)
+        let entries = review.drafts.map(\.entry)
+        XCTAssertTrue(review.isBatch)
+        XCTAssertEqual(review.reportedExpenseCents, 6_000)
+        XCTAssertEqual(review.recognizedExpenseCents, 6_000)
+        XCTAssertEqual(entries.map(\.cents), [1_795, 3_110, 640, 230, 225])
+        XCTAssertEqual(entries.compactMap(\.receiptKey), (1...5).map { "image:\($0)" })
+        XCTAssertEqual(entries.map { calendar.component(.hour, from: $0.date) }, [19, 18, 15, 12, 10])
+        XCTAssertEqual(entries.map { calendar.component(.day, from: $0.date) }, [12, 12, 12, 12, 12])
+        XCTAssertEqual(review.skippedCount, 0)
+
+        var data = SpaceData.fresh()
+        try data.importReceiptEntries([entries[1]])
+        XCTAssertThrowsError(try data.importReceiptEntries(entries))
+        XCTAssertEqual(data.transactions, [entries[1]])
+        let remaining = review.newDrafts(excluding: data.transactions).map(\.entry)
+        try data.importReceiptEntries(remaining)
+        XCTAssertEqual(data.transactions.count, 5)
+        XCTAssertTrue(review.newDrafts(excluding: data.transactions).isEmpty)
+    }
+
+    func testReceiptBatchKeepsValidRowsAndFlagsMissingAmounts() throws {
+        let json = """
+            {"reportedExpenseTotal":"18.00","transactions":[
+              {"result":"expense","currency":"CNY","paidAt":"2026-09-12"},
+              {"result":"invalid","currency":"CNY","amount":"8.00"},
+              {"result":"expense","currency":"CNY","amount":"10.00","categoryID":"invalid","paidAt":"2026-09-12"}
+            ]}
+            """
+        let batch = try JSONDecoder().decode(DeepSeekReceiptBatch.self, from: Data(json.utf8))
+        let review = batch.review(imageKey: "partial", categories: [], now: Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertEqual(review.recognizedExpenseCents, 1_000)
+        XCTAssertEqual(review.skippedCount, 1)
+        XCTAssertEqual(review.drafts.compactMap { $0.entry.receiptKey }, ["partial:1", "partial:3"])
+        XCTAssertEqual(review.drafts.first?.entry.cents, 0)
+        XCTAssertNotNil(review.drafts.first?.warning)
+        XCTAssertNil(review.drafts.last?.entry.categoryID)
+    }
+
+    func testSingleReceiptRetainsLegacyImageKey() throws {
+        let json = #"{"transactions":[{"result":"expense","currency":"CNY","amount":"8.50"}]}"#
+        let batch = try JSONDecoder().decode(DeepSeekReceiptBatch.self, from: Data(json.utf8))
+        let review = batch.review(imageKey: "old-image", categories: [])
+        XCTAssertFalse(review.isBatch)
+        XCTAssertEqual(review.drafts.first?.entry.receiptKey, "old-image")
+        XCTAssertTrue(review.newDrafts(excluding: [LedgerEntry(cents: 850, receiptKey: "old-image")]).isEmpty)
+    }
+
     func testVersionOneHistorySurvivesOpeningAndSavingInNewVersion() throws {
         // Frozen document in the shipping 1.0 format, independent of the current encoder.
         let original = #"""

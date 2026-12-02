@@ -4,8 +4,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(SpaceStore.self) private var store
     @State private var destination: Destination?
-    @State private var receiptDraft: LedgerEntry?
-    @State private var receiptWarning: String?
+    @State private var receiptReview: ReceiptReview?
     @State private var routingReceipt = false
     @State private var receiptAwaitingKey: UUID?
     @State private var savedReceiptKey = false
@@ -77,8 +76,13 @@ struct HomeView: View {
             NavigationStack {
                 switch item {
                 case .receipt:
-                    if let receiptDraft {
-                        TransactionEditor(receipt: receiptDraft, receiptWarning: receiptWarning)
+                    if let review = receiptReview {
+                        let drafts = review.newDrafts(excluding: store.data.transactions)
+                        if review.isBatch {
+                            ReceiptReviewView(review: review, drafts: drafts)
+                        } else if let draft = drafts.first {
+                            TransactionEditor(receipt: draft.entry, receiptWarning: draft.warning)
+                        }
                     }
                 case .receiptSettings:
                     ReceiptAPISettings { savedReceiptKey = true }
@@ -112,12 +116,11 @@ struct HomeView: View {
     @MainActor private func routeReceipt() async {
         guard canRoute, let request = inbox.pending.first else { return }
         do {
-            let draft: LedgerEntry
-            let warning: String?
+            let review: ReceiptReview
             switch request.input {
             case .legacy(let capture):
-                draft = capture.draft(in: store.data)
-                warning = nil
+                review = ReceiptReview(drafts: [ReceiptDraft(entry: capture.draft(in: store.data), warning: nil)],
+                                       isBatch: false, reportedExpenseCents: nil, skippedCount: 0)
             case .image(let image):
                 guard let key = try DeepSeekKey.read() else {
                     receiptAwaitingKey = request.id
@@ -127,24 +130,19 @@ struct HomeView: View {
                 }
                 routingReceipt = true
                 defer { routingReceipt = false }
-                let receipt = try await DeepSeekReceiptClient.scan(image, key: key, categories: store.data.categories)
+                let batch = try await DeepSeekReceiptClient.scan(image, key: key, categories: store.data.categories)
                 try Task.checkCancellation()
-                if receipt.result == .multiple { throw DeepSeekScanError.multiple }
-                let receiptKey = receipt.reference ?? SHA256.hash(data: image)
+                let imageKey = SHA256.hash(data: image)
                     .map { String(format: "%02x", $0) }.joined()
-                guard let parsed = receipt.draft(categories: store.data.categories, key: receiptKey) else {
-                    throw DeepSeekScanError.unsupported
-                }
-                draft = parsed.entry
-                warning = parsed.warning
+                review = batch.review(imageKey: imageKey, categories: store.data.categories)
             }
+            guard !review.drafts.isEmpty else { throw DeepSeekScanError.unsupported }
             inbox.remove(request.id)
-            if store.data.transactions.contains(where: { $0.receiptKey == draft.receiptKey }) {
-                store.message = "这笔支付已经记录过。"
+            if review.newDrafts(excluding: store.data.transactions).isEmpty {
+                store.message = "截图中的账单已经记录过。"
                 return
             }
-            receiptDraft = draft
-            receiptWarning = warning
+            receiptReview = review
             destination = .receipt
         } catch {
             guard !Task.isCancelled else { return }

@@ -110,6 +110,112 @@ struct ReceiptPhotoButton: View {
     }
 }
 
+struct ReceiptReviewView: View {
+    private struct Row: Identifiable {
+        var entry: LedgerEntry
+        var amount: String
+        var included = true
+        let warning: String?
+
+        var id: UUID { entry.id }
+        var title: String { entry.note.isEmpty ? "交易明细" : entry.note }
+
+        var verifiedEntry: LedgerEntry? {
+            guard let cents = Money.parse(amount), entry.note.count <= 2_000 else { return nil }
+            var verified = entry
+            verified.cents = cents
+            verified.note = entry.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            return verified
+        }
+    }
+
+    @Environment(SpaceStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var rows: [Row]
+    private let review: ReceiptReview
+    private let duplicates: Int
+
+    init(review: ReceiptReview, drafts: [ReceiptDraft]) {
+        self.review = review
+        duplicates = review.drafts.count - drafts.count
+        _rows = State(initialValue: drafts.map { draft in
+            Row(entry: draft.entry, amount: draft.entry.cents > 0 ? Money.input(draft.entry.cents) : "",
+                warning: draft.warning)
+        })
+    }
+
+    var body: some View {
+        let selected = rows.filter(\.included)
+        let entries = selected.compactMap(\.verifiedEntry)
+        Form {
+            Section("已选 \(selected.count) 笔") {
+                if let reported = review.reportedExpenseCents {
+                    LabeledContent("截图支出合计", value: Money.display(reported))
+                    if reported != review.recognizedExpenseCents {
+                        Text("识别明细的支出为 \(Money.display(review.recognizedExpenseCents))，请与截图核对。")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
+                }
+                if duplicates > 0 {
+                    Text("已跳过 \(duplicates) 笔重复账单。").font(.footnote).foregroundStyle(.secondary)
+                }
+                if review.skippedCount > 0 {
+                    Text("有 \(review.skippedCount) 条明细无法导入，请对照截图。")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+            }
+            Section {
+                ForEach($rows) { $row in
+                    HStack(spacing: 12) {
+                        Toggle(isOn: $row.included) {
+                            Text("导入 \(row.title)")
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                        NavigationLink {
+                            Form {
+                                TransactionFields(draft: $row.entry, amount: $row.amount, includesTime: true)
+                            }
+                            .navigationTitle("编辑明细")
+                            .navigationBarTitleDisplayMode(.inline)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(row.title).lineLimit(2)
+                                    Text(row.entry.date.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    if let warning = row.warning {
+                                        Text(warning).font(.caption).foregroundStyle(.orange)
+                                    }
+                                }
+                                Spacer()
+                                Text(row.verifiedEntry.map { Money.display($0.cents) } ?? "待填写")
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("交易明细")
+            } footer: {
+                Text("点一笔修改明细。取消勾选可跳过该笔。")
+            }
+        }
+        .navigationTitle("核对账单")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            EditActions(canSave: !selected.isEmpty && entries.count == selected.count && !store.isWriting) {
+                Task {
+                    if await store.change({ try $0.importReceiptEntries(entries) }) { dismiss() }
+                }
+            }
+        }
+        .disabled(store.isWriting)
+        .interactiveDismissDisabled(store.isWriting)
+        .modifier(EditFeedback())
+    }
+}
+
 struct ReceiptAPISettings: View {
     @Environment(SpaceStore.self) private var store
     @Environment(\.dismiss) private var dismiss
