@@ -57,8 +57,8 @@ final class SpaceTests: XCTestCase {
         let report = state.monthlyReport(for: month, calendar: calendar)
         XCTAssertEqual(report.expenseCents, 1300)
         XCTAssertEqual(report.incomeCents, 500)
-        XCTAssertEqual(report.remainingCents, -300)
-        XCTAssertEqual(report.budgetFraction, 1)
+        XCTAssertEqual(report.remainingCents, 200)
+        XCTAssertEqual(try XCTUnwrap(report.budgetFraction), 1300.0 / 1500.0, accuracy: 0.000001)
         XCTAssertEqual(report.categoryTotals.first?.cents, 1300)
         XCTAssertThrowsError(try state.removeCategory(category.id))
     }
@@ -311,25 +311,27 @@ final class SpaceTests: XCTestCase {
         XCTAssertEqual(entries[1].deadline?.title, "明天提交")
     }
 
-    func testLedgerBalanceIncludesIncomeAcrossMonthsWithoutChangingSpendingCap() {
-        let lastMonth = calendar.date(from: DateComponents(year: 2026, month: 6, day: 30))!
-        let currentMonth = calendar.date(from: DateComponents(year: 2026, month: 7, day: 1))!
+    func testIncomeRecalculatesBudgetForItsMonth() throws {
+        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 5)))
+        let yesterday = day.addingTimeInterval(-86_400)
+        let lastMonth = try XCTUnwrap(calendar.date(byAdding: .month, value: -1, to: day))
         var data = SpaceData.fresh()
-        data.monthlyBudgetCents = 10_000
+        data.monthlyBudgetCents = 180_000
         data.transactions = [
-            LedgerEntry(kind: .income, cents: 8_000, date: lastMonth),
-            LedgerEntry(cents: 2_500, date: currentMonth)
+            LedgerEntry(kind: .income, cents: 8000, date: lastMonth),
+            LedgerEntry(cents: 33_726, date: yesterday)
         ]
-        let before = data.monthlyReport(for: currentMonth, calendar: calendar)
-        XCTAssertEqual(data.ledgerBalanceCents, 5_500)
-
-        data.transactions.append(LedgerEntry(kind: .income, cents: 1_000, date: currentMonth))
-        let after = data.monthlyReport(for: currentMonth, calendar: calendar)
-        XCTAssertEqual(data.ledgerBalanceCents, 6_500)
-        XCTAssertEqual(after.incomeCents, 1_000)
-        XCTAssertEqual(after.remainingCents, 7_500)
-        XCTAssertEqual(after.dailyBudget(on: currentMonth, calendar: calendar)?.remaining,
-                       before.dailyBudget(on: currentMonth, calendar: calendar)?.remaining)
+        func check(_ remaining: Int64, _ daily: Int64) {
+            let report = data.monthlyReport(for: day, calendar: calendar)
+            XCTAssertEqual(report.expenseCents, 33_726)
+            XCTAssertEqual(report.remainingCents, remaining)
+            XCTAssertEqual(report.dailyBudget(on: day, calendar: calendar)?.remaining, daily)
+        }
+        check(146_274, 5417)
+        data.transactions.append(LedgerEntry(kind: .income, cents: 7000, date: day))
+        check(153_274, 5676)
+        data.transactions.removeLast()
+        check(146_274, 5417)
     }
 
     func testFootprintMarkersStaySeparateAndGrowAsMapZoomsOut() throws {

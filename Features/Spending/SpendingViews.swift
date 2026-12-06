@@ -21,8 +21,7 @@ struct SpendingHomeSection: View {
                     ReceiptPhotoButton()
                 }
             }
-            HomeBudgetOverview(report: report, daily: report.dailyBudget(on: now),
-                               ledgerBalance: store.data.ledgerBalanceCents) {
+            HomeBudgetOverview(report: report, daily: report.dailyBudget(on: now)) {
                 editsBudget = true
             }
             ForEach(report.records.prefix(3)) { entry in
@@ -61,12 +60,10 @@ struct SpendingHomeSection: View {
 }
 
 private struct HomeBudgetOverview: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .title) private var spendingSize: CGFloat = 33
     @ScaledMetric(relativeTo: .title2) private var allowanceSize: CGFloat = 29
     let report: MonthlyReport
     let daily: DailyBudget?
-    let ledgerBalance: Int64
     let editBudget: () -> Void
 
     var body: some View {
@@ -83,17 +80,6 @@ private struct HomeBudgetOverview: View {
                     todayAllowance
                 }
             }
-            SectionRule()
-            LabeledContent("账本余额") {
-                Text(Money.display(ledgerBalance))
-                    .font(.headline.monospacedDigit())
-                    .foregroundStyle(ledgerBalance < 0 ? .orange : SpaceStyle.homeAccent)
-                    .contentTransition(reduceMotion ? .identity : .numericText(value: Double(ledgerBalance)))
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: ledgerBalance)
-                    .accessibilityIdentifier("home-ledger-balance")
-            }
-            .font(.subheadline)
-
             if let budget = report.budgetCents, let remaining = report.remainingCents {
                 SectionRule()
                 budgetProgress(budget: budget, remaining: remaining)
@@ -230,7 +216,6 @@ struct SpendingView: View {
                 monthSelector
                 BudgetSummary(report: report)
                 LabeledContent("当月收入", value: Money.display(report.incomeCents))
-                LabeledContent("账本余额", value: Money.display(store.data.ledgerBalanceCents))
             }
             Section("支出分类") {
                 if report.categoryTotals.isEmpty {

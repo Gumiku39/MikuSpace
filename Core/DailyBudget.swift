@@ -13,12 +13,18 @@ extension MonthlyReport {
               let month = calendar.dateInterval(of: .month, for: day) else { return nil }
         let start = calendar.startOfDay(for: day)
         let days = calendar.dateComponents([.day], from: start, to: month.end).day ?? 1
-        var before: Int64 = 0
-        var today: Int64 = 0
-        for entry in records where entry.kind == .expense {
-            if entry.date < start { before += entry.cents }
-            else if calendar.isDate(entry.date, inSameDayAs: day) { today += entry.cents }
+        var available = budget
+        var spentToday: Int64 = 0
+        for entry in records {
+            let isToday = calendar.isDate(entry.date, inSameDayAs: day)
+            guard entry.date < start || isToday else { continue }
+            switch entry.kind {
+            case .income: available += entry.cents
+            case .expense where isToday: spentToday += entry.cents
+            case .expense: available -= entry.cents
+            }
         }
-        return DailyBudget(target: max(0, budget - before) / Int64(max(1, days)), spent: today)
+        let target = max(0, available) / Int64(max(1, days))
+        return DailyBudget(target: target, spent: spentToday)
     }
 }
