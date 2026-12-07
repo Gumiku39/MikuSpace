@@ -100,5 +100,28 @@ final class HomeFlowTests: XCTestCase {
 
         app.buttons["返回首页"].tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        entry.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+
+        let marker = app.buttons.matching(identifier: "footprint-marker").firstMatch
+        XCTAssertTrue(marker.waitForExistence(timeout: 8))
+        let detail = app.staticTexts["已保存的位置"]
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        func markerCenter() -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: marker.frame.midX - app.frame.minX,
+                                       dy: marker.frame.midY - app.frame.minY))
+        }
+        let start = markerCenter()
+        start.press(forDuration: 0.65)
+        XCTAssertFalse(detail.exists)
+
+        let originalX = marker.frame.midX
+        start.press(forDuration: 0.65, thenDragTo: start.withOffset(CGVector(dx: 54, dy: 28)))
+        XCTAssertFalse(detail.exists)
+        XCTAssertTrue(app.staticTexts["位置已更新"].waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(marker.frame.midX, originalX + 20)
+
+        markerCenter().tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 8))
     }
 }
