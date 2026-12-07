@@ -11,6 +11,7 @@ struct FootprintMapScreen: View {
     @State private var locator = FootprintLocator()
     @State private var viewport = FootprintViewport()
     @State private var isPicking = false
+    @State private var isSearching = false
     @State private var locationRequest: UUID?
     @State private var focusedID: UUID?
     @State private var undoID: UUID?
@@ -61,6 +62,12 @@ struct FootprintMapScreen: View {
             do { try await Task.sleep(for: .seconds(7)) } catch { return }
             if self.undoID == undoID { self.undoID = nil }
         }
+        .sheet(isPresented: $isSearching) {
+            FootprintSearchSheet(region: viewport.searchRegion) { item in
+                viewport.showSearchResult(item, isPicking: isPicking, animated: !reduceMotion)
+                isSearching = false
+            }
+        }
         .sheet(item: $selection) { point in
             FootprintDetail(id: point.id, hasContent: point.photoID != nil || !point.note.isEmpty)
         }
@@ -91,31 +98,18 @@ struct FootprintMapScreen: View {
 
     private var header: some View {
         HomeSectionHeader(title: isPicking ? "选择位置" : "足迹地图") {
-            if isPicking {
+            HStack(spacing: 8) {
                 Button {
-                    locationRequest = UUID()
+                    locationRequest = nil
+                    isSearching = true
                 } label: {
-                    if locationRequest != nil {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small).accessibilityHidden(true)
-                            Text("定位中…")
-                        }
-                    } else {
-                        Label("定位到我", systemImage: "location")
-                    }
+                    Image(systemName: "magnifyingglass")
                 }
                 .buttonStyle(HomeActionButtonStyle())
-                .disabled(locationRequest != nil || store.isWriting)
-                .accessibilityIdentifier("footprint-locate")
-            } else {
-                Button {
-                    isPicking = true
-                } label: {
-                    Label("添加位置", systemImage: "plus")
-                }
-                .buttonStyle(HomeActionButtonStyle(prominent: true))
                 .disabled(store.isWriting)
-                .accessibilityIdentifier("footprint-add")
+                .accessibilityLabel("搜索地址")
+                .accessibilityIdentifier("footprint-search")
+                locationAction
             }
         }
         .padding(.leading, 50)
@@ -135,6 +129,37 @@ struct FootprintMapScreen: View {
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
+    }
+
+    @ViewBuilder
+    private var locationAction: some View {
+        if isPicking {
+            Button {
+                locationRequest = UUID()
+            } label: {
+                if locationRequest != nil {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                        Text("定位中…")
+                    }
+                } else {
+                    Label("定位到我", systemImage: "location")
+                }
+            }
+            .buttonStyle(HomeActionButtonStyle())
+            .disabled(locationRequest != nil || store.isWriting)
+            .accessibilityIdentifier("footprint-locate")
+        } else {
+            Button {
+                viewport.clearSearchPin()
+                isPicking = true
+            } label: {
+                Label("添加位置", systemImage: "plus")
+            }
+            .buttonStyle(HomeActionButtonStyle(prominent: true))
+            .disabled(store.isWriting)
+            .accessibilityIdentifier("footprint-add")
+        }
     }
 
     private var crosshair: some View {
@@ -214,6 +239,117 @@ struct FootprintMapScreen: View {
             if undoID == id { undoID = nil }
             if focusedID == id { focusedID = nil }
         }
+    }
+}
+
+private struct FootprintSearchSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var isEditing: Bool
+    @State private var query = ""
+    @State private var request: Request?
+    @State private var phase = Phase.idle
+
+    let region: MKCoordinateRegion?
+    let select: (MKMapItem) -> Void
+
+    private struct Request: Equatable {
+        let id = UUID()
+        let query: String
+    }
+
+    private enum Phase {
+        case idle, searching, failed
+        case results([MKMapItem])
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                HStack {
+                    TextField("输入地址或地点名称", text: $query)
+                        .focused($isEditing)
+                        .submitLabel(.search)
+                        .onSubmit(startSearch)
+                        .accessibilityIdentifier("footprint-search-query")
+                    Button("搜索", action: startSearch)
+                        .buttonStyle(.borderless)
+                        .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("footprint-search-submit")
+                }
+                switch phase {
+                case .idle:
+                    EmptyView()
+                case .searching:
+                    ProgressView("正在搜索…")
+                case .failed:
+                    Text("搜索失败，请检查网络后重试。")
+                        .foregroundStyle(.secondary)
+                case .results(let items) where items.isEmpty:
+                    Text("没有找到匹配地点。可以加上城市名再试。")
+                        .foregroundStyle(.secondary)
+                case .results(let items):
+                    ForEach(items.indices, id: \.self) { index in
+                        resultRow(items[index])
+                    }
+                }
+            }
+            .navigationTitle("搜索地址")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+            .onAppear { isEditing = true }
+            .onChange(of: query) {
+                request = nil
+                phase = .idle
+            }
+            .task(id: request) {
+                if let request { await search(request) }
+            }
+        }
+    }
+
+    private func startSearch() {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return }
+        isEditing = false
+        phase = .searching
+        request = Request(query: term)
+    }
+
+    private func search(_ request: Request) async {
+        let criteria = MKLocalSearch.Request()
+        criteria.naturalLanguageQuery = request.query
+        if let region { criteria.region = region }
+        do {
+            let response = try await MKLocalSearch(request: criteria).start()
+            guard !Task.isCancelled, self.request == request else { return }
+            phase = .results(response.mapItems.filter { CLLocationCoordinate2DIsValid($0.placemark.coordinate) })
+        } catch {
+            guard !Task.isCancelled, self.request == request else { return }
+            phase = (error as? MKError)?.code == .placemarkNotFound ? .results([]) : .failed
+        }
+    }
+
+    private func resultRow(_ item: MKMapItem) -> some View {
+        let address = item.placemark.title
+        let name = item.name ?? address ?? "地图位置"
+        return Button {
+            select(item)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).foregroundStyle(.primary)
+                if let address, address != name {
+                    Text(address).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
