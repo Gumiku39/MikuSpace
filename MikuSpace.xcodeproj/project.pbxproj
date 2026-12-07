@@ -53,8 +53,8 @@
 				"CODE_SIGN_ENTITLEMENTS" = "MikuSpace.entitlements";
 				"APPLICATION_EXTENSION_API_ONLY" = "YES";
 				"TARGETED_DEVICE_FAMILY" = "1,2";
-				"MARKETING_VERSION" = "1.6.0";
-				"CURRENT_PROJECT_VERSION" = "18";
+				"MARKETING_VERSION" = "1.6.1";
+				"CURRENT_PROJECT_VERSION" = "19";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"SKIP_INSTALL" = "YES";
@@ -73,8 +73,8 @@
 				"CODE_SIGN_ENTITLEMENTS" = "MikuSpace.entitlements";
 				"APPLICATION_EXTENSION_API_ONLY" = "YES";
 				"TARGETED_DEVICE_FAMILY" = "1,2";
-				"MARKETING_VERSION" = "1.6.0";
-				"CURRENT_PROJECT_VERSION" = "18";
+				"MARKETING_VERSION" = "1.6.1";
+				"CURRENT_PROJECT_VERSION" = "19";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"SKIP_INSTALL" = "YES";
@@ -348,8 +348,8 @@
 				"GENERATE_INFOPLIST_FILE" = "YES";
 				"CODE_SIGN_STYLE" = "Automatic";
 				"TARGETED_DEVICE_FAMILY" = "1,2";
-				"MARKETING_VERSION" = "1.6.0";
-				"CURRENT_PROJECT_VERSION" = "18";
+				"MARKETING_VERSION" = "1.6.1";
+				"CURRENT_PROJECT_VERSION" = "19";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"CODE_SIGN_ENTITLEMENTS" = "MikuSpace.entitlements";
@@ -373,8 +373,8 @@
 				"GENERATE_INFOPLIST_FILE" = "YES";
 				"CODE_SIGN_STYLE" = "Automatic";
 				"TARGETED_DEVICE_FAMILY" = "1,2";
-				"MARKETING_VERSION" = "1.6.0";
-				"CURRENT_PROJECT_VERSION" = "18";
+				"MARKETING_VERSION" = "1.6.1";
+				"CURRENT_PROJECT_VERSION" = "19";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"CODE_SIGN_ENTITLEMENTS" = "MikuSpace.entitlements";
@@ -437,8 +437,8 @@
 				"GENERATE_INFOPLIST_FILE" = "YES";
 				"CODE_SIGN_STYLE" = "Automatic";
 				"TARGETED_DEVICE_FAMILY" = "1,2";
-				"MARKETING_VERSION" = "1.6.0";
-				"CURRENT_PROJECT_VERSION" = "18";
+				"MARKETING_VERSION" = "1.6.1";
+				"CURRENT_PROJECT_VERSION" = "19";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"TEST_TARGET_NAME" = "MikuSpace";
@@ -453,8 +453,8 @@
 				"GENERATE_INFOPLIST_FILE" = "YES";
 				"CODE_SIGN_STYLE" = "Automatic";
 				"TARGETED_DEVICE_FAMILY" = "1,2";
-				"MARKETING_VERSION" = "1.6.0";
-				"CURRENT_PROJECT_VERSION" = "18";
+				"MARKETING_VERSION" = "1.6.1";
+				"CURRENT_PROJECT_VERSION" = "19";
 				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
 				"SUPPORTS_MACCATALYST" = "NO";
 				"TEST_TARGET_NAME" = "MikuSpace";
