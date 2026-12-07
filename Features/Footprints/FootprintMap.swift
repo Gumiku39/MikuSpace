@@ -150,6 +150,8 @@ struct FootprintMap: UIViewRepresentable {
         private var savingMove = false
         private var selectedMarkerID: UUID?
         private weak var map: MKMapView?
+        private weak var heldMarker: FootprintMarker?
+        private var holdStart = CGPoint.zero
         private lazy var markerTap = UITapGestureRecognizer(target: self, action: #selector(didTapMarker(_:)))
         private lazy var markerHold = UILongPressGestureRecognizer(target: self, action: #selector(didHoldMarker(_:)))
 
@@ -158,7 +160,7 @@ struct FootprintMap: UIViewRepresentable {
             let original: CLLocationCoordinate2D
             let touchStart: CGPoint
             let markerStart: CGPoint
-            let wasScrollable: Bool
+            var destination: CLLocationCoordinate2D?
         }
 
         private var canSelectMarker: Bool { allowsSelection && drag == nil && !savingMove }
@@ -169,21 +171,33 @@ struct FootprintMap: UIViewRepresentable {
             markerTap.delegate = self
             markerHold.delegate = self
             markerHold.minimumPressDuration = 0.45
+            markerHold.numberOfTouchesRequired = 1
             markerTap.require(toFail: markerHold)
             map.addGestureRecognizer(markerTap)
             map.addGestureRecognizer(markerHold)
         }
 
-        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let map else { return false }
-            let enabled = gesture === markerHold ? canBeginMove : canSelectMarker
-            return enabled && marker(at: gesture.location(in: map), on: map) != nil
+            let position = touch.location(in: map)
+            let target = marker(at: position, on: map)
+            if gesture === markerHold {
+                heldMarker = canBeginMove ? target : nil
+                holdStart = position
+                return heldMarker != nil
+            }
+            return canSelectMarker && target != nil
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            // A map pan can begin as soon as the finger moves enough to fail a marker hold.
+            gesture === markerHold && (other is UIPanGestureRecognizer || other is UILongPressGestureRecognizer)
         }
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            // MapKit owns its map gestures. Only our tap and hold exclude each other.
-            other !== markerTap && other !== markerHold
+            gesture === markerTap && other !== markerHold && other is UITapGestureRecognizer
         }
 
         private func marker(at touch: CGPoint, on map: MKMapView) -> FootprintMarker? {
@@ -301,25 +315,24 @@ struct FootprintMap: UIViewRepresentable {
             let touch = gesture.location(in: map)
             switch gesture.state {
             case .began:
-                guard canBeginMove, let marker = marker(at: touch, on: map),
+                guard canBeginMove, let marker = heldMarker,
                       let point = marker.annotation as? FootprintAnnotation else { return }
-                drag = Drag(point: point, original: point.coordinate, touchStart: touch,
-                            markerStart: map.convert(point.coordinate, toPointTo: map),
-                            wasScrollable: map.isScrollEnabled)
-                map.isScrollEnabled = false
+                drag = Drag(point: point, original: point.coordinate, touchStart: holdStart,
+                            markerStart: map.convert(point.coordinate, toPointTo: map))
                 marker.setDragHighlight(true)
                 UISelectionFeedbackGenerator().selectionChanged()
             case .changed:
-                guard let drag else { return }
-                drag.point.coordinate = movedCoordinate(for: drag, at: touch, on: map) ?? drag.original
+                guard var drag else { return }
+                drag.destination = movedCoordinate(for: drag, at: touch, on: map)
+                drag.point.coordinate = drag.destination ?? drag.original
+                self.drag = drag
             case .ended, .cancelled, .failed:
+                heldMarker = nil
                 guard let drag else { return }
                 self.drag = nil
                 (map.view(for: drag.point) as? FootprintMarker)?.setDragHighlight(false)
-                map.isScrollEnabled = drag.wasScrollable
 
-                guard gesture.state == .ended,
-                      let destination = movedCoordinate(for: drag, at: touch, on: map) else {
+                guard gesture.state == .ended, let destination = drag.destination else {
                     drag.point.coordinate = drag.original
                     return
                 }
