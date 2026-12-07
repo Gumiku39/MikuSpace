@@ -98,6 +98,11 @@ final class HomeFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["位置已保存"].waitForExistence(timeout: 6))
         XCTAssertTrue(add.exists)
 
+        app.buttons["返回首页"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        entry.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+
         let marker = app.buttons.matching(identifier: "footprint-marker").firstMatch
         XCTAssertTrue(marker.waitForExistence(timeout: 8))
         let detail = app.staticTexts["已保存的位置"]
