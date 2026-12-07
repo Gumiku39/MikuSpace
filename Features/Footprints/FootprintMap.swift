@@ -33,6 +33,31 @@ extension FootprintColor {
 final class FootprintViewport {
     static let neighborhoodMeters: CLLocationDistance = 1_500
     weak var map: MKMapView?
+    private var searchPin: MKPointAnnotation?
+
+    var searchRegion: MKCoordinateRegion? {
+        guard let region = map?.region, region.span.latitudeDelta < 15 else { return nil }
+        return region
+    }
+
+    func showSearchResult(_ item: MKMapItem, isPicking: Bool, animated: Bool) {
+        guard let map else { return }
+        let coordinate = item.placemark.coordinate
+        clearSearchPin()
+        if !isPicking {
+            let pin = MKPointAnnotation()
+            pin.coordinate = coordinate
+            pin.title = item.name
+            searchPin = pin
+            map.addAnnotation(pin)
+        }
+        map.setRegion(Self.neighborhood(around: coordinate), animated: animated && !isPicking)
+    }
+
+    func clearSearchPin() {
+        if let searchPin { map?.removeAnnotation(searchPin) }
+        searchPin = nil
+    }
 
     var crosshairCoordinate: CLLocationCoordinate2D? {
         guard let map, !map.bounds.isEmpty else { return nil }
