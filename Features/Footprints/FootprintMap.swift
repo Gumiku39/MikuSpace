@@ -78,6 +78,8 @@ struct FootprintMap: UIViewRepresentable {
     let focusedID: UUID?
     let selectedID: UUID?
     let reduceMotion: Bool
+    let canMove: Bool
+    let move: (UUID, CLLocationCoordinate2D) async -> Bool
     let select: (UUID) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -104,6 +106,8 @@ struct FootprintMap: UIViewRepresentable {
     func updateUIView(_ map: MKMapView, context: Context) {
         let coordinator = context.coordinator
         coordinator.select = select
+        coordinator.move = move
+        coordinator.allowsMoving = canMove && !isPicking
         coordinator.allowsSelection = !isPicking
         coordinator.setMarkerBreathing(!isPicking && !reduceMotion, on: map)
         if coordinator.points != points {
@@ -136,13 +140,27 @@ struct FootprintMap: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, @preconcurrency MKMapViewDelegate {
         var select: ((UUID) -> Void)?
+        var move: ((UUID, CLLocationCoordinate2D) async -> Bool)?
+        var allowsMoving = false
         var allowsSelection = true
         var points: [Footprint] = []
         var annotations: [UUID: FootprintAnnotation] = [:]
         var focusedID: UUID?
         var highlightID: UUID?
-        private var diameter = 8.0
+        private var diameter = Footprint.markerDiameter(metersPerPoint: 0)
         private var markersBreathe = false
+        private var drag: Drag?
+        private var savingMove = false
+
+        private struct Drag {
+            let point: FootprintAnnotation
+            let original: CLLocationCoordinate2D
+            let touchStart: CGPoint
+            let markerStart: CGPoint
+            let wasScrollable: Bool
+        }
+
+        var canBeginMove: Bool { allowsMoving && drag == nil && !savingMove }
 
         func setMarkerBreathing(_ enabled: Bool, on map: MKMapView) {
             guard enabled != markersBreathe else { return }
@@ -201,6 +219,11 @@ struct FootprintMap: UIViewRepresentable {
             marker.setDiameter(diameter)
             marker.setColor(point.color)
             marker.setBreathing(markersBreathe)
+            marker.canMove = { [weak self] in self?.canBeginMove == true }
+            marker.onMove = { [weak self, weak mapView] marker, gesture in
+                guard let mapView else { return }
+                self?.moveMarker(marker, using: gesture, on: mapView)
+            }
             marker.accessibilityLabel = "足迹，" + point.savedAt.formatted(date: .abbreviated, time: .shortened)
             marker.accessibilityIdentifier = "footprint-marker"
             return marker
@@ -208,12 +231,59 @@ struct FootprintMap: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             guard let point = view.annotation as? FootprintAnnotation else { return }
-            if allowsSelection {
+            if allowsSelection && drag == nil && !savingMove {
                 if markersBreathe { (view as? FootprintMarker)?.flash() }
                 select?(point.id)
             } else {
                 mapView.deselectAnnotation(point, animated: false)
             }
+        }
+
+        private func moveMarker(_ marker: FootprintMarker, using gesture: UILongPressGestureRecognizer,
+                                on map: MKMapView) {
+            let touch = gesture.location(in: map)
+            switch gesture.state {
+            case .began:
+                guard canBeginMove, let point = marker.annotation as? FootprintAnnotation else { return }
+                drag = Drag(point: point, original: point.coordinate, touchStart: touch,
+                            markerStart: map.convert(point.coordinate, toPointTo: map),
+                            wasScrollable: map.isScrollEnabled)
+                map.isScrollEnabled = false
+                marker.setDragHighlight(true)
+                UISelectionFeedbackGenerator().selectionChanged()
+            case .changed:
+                guard let drag else { return }
+                drag.point.coordinate = movedCoordinate(for: drag, at: touch, on: map) ?? drag.original
+            case .ended, .cancelled, .failed:
+                guard let drag else { return }
+                self.drag = nil
+                marker.setDragHighlight(false)
+                map.isScrollEnabled = drag.wasScrollable
+
+                guard gesture.state == .ended,
+                      let destination = movedCoordinate(for: drag, at: touch, on: map) else {
+                    drag.point.coordinate = drag.original
+                    return
+                }
+                drag.point.coordinate = destination
+                savingMove = true
+                Task {
+                    let saved = await move?(drag.point.id, destination) ?? false
+                    if !saved { drag.point.coordinate = drag.original }
+                    savingMove = false
+                }
+            default:
+                break
+            }
+        }
+
+        private func movedCoordinate(for drag: Drag, at touch: CGPoint, on map: MKMapView)
+            -> CLLocationCoordinate2D? {
+            let offset = CGPoint(x: touch.x - drag.touchStart.x, y: touch.y - drag.touchStart.y)
+            guard hypot(offset.x, offset.y) > 2 else { return nil }
+            let center = CGPoint(x: drag.markerStart.x + offset.x, y: drag.markerStart.y + offset.y)
+            let coordinate = map.convert(center, toCoordinateFrom: map)
+            return CLLocationCoordinate2DIsValid(coordinate) ? coordinate : nil
         }
 
         func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
@@ -249,8 +319,12 @@ private final class FootprintMarker: MKAnnotationView {
     private static let breathingPeriod: CFTimeInterval = 1.2
     private let dot = UIView()
     private let ring = UIView()
-    private var diameter: CGFloat = 8
+    private var diameter = CGFloat(Footprint.markerDiameter(metersPerPoint: 0))
     private var breathes = false
+    private var dragHighlight = false
+    private lazy var moveGesture = UILongPressGestureRecognizer(target: self, action: #selector(dragGestureChanged(_:)))
+    var canMove: (() -> Bool)?
+    var onMove: ((FootprintMarker, UILongPressGestureRecognizer) -> Void)?
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -270,6 +344,8 @@ private final class FootprintMarker: MKAnnotationView {
         ring.isHidden = true
         addSubview(ring)
         addSubview(dot)
+        moveGesture.minimumPressDuration = 0.45
+        addGestureRecognizer(moveGesture)
     }
 
     @available(*, unavailable)
@@ -279,7 +355,18 @@ private final class FootprintMarker: MKAnnotationView {
         super.prepareForReuse()
         setBreathing(false)
         dot.layer.removeAnimation(forKey: "footprint-pulse")
-        ring.isHidden = true
+        setDragHighlight(false)
+        canMove = nil
+        onMove = nil
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === moveGesture { return canMove?() == true }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    @objc private func dragGestureChanged(_ gesture: UILongPressGestureRecognizer) {
+        onMove?(self, gesture)
     }
 
     override func didMoveToWindow() {
@@ -356,7 +443,12 @@ private final class FootprintMarker: MKAnnotationView {
 
     override func setSelected(_ selected: Bool, animated: Bool) {
         super.setSelected(selected, animated: animated)
-        ring.isHidden = !selected
+        ring.isHidden = !selected && !dragHighlight
+    }
+
+    func setDragHighlight(_ highlighted: Bool) {
+        dragHighlight = highlighted
+        ring.isHidden = !isSelected && !highlighted
     }
 
     func flash() {
