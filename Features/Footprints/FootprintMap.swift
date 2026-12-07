@@ -108,6 +108,7 @@ struct FootprintMap: UIViewRepresentable {
     let reduceMotion: Bool
     let canMove: Bool
     let move: (UUID, CLLocationCoordinate2D) async -> Bool
+    var isPreview = false
     let select: (UUID) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -122,15 +123,24 @@ struct FootprintMap: UIViewRepresentable {
         map.isPitchEnabled = false
         map.isRotateEnabled = false
         map.register(FootprintMarker.self, forAnnotationViewWithReuseIdentifier: FootprintMarker.reuseID)
+        setInitialRegion(on: map)
+        map.delegate = context.coordinator
+        if isPreview {
+            canvas.isUserInteractionEnabled = false
+            map.showsCompass = false
+        } else {
+            context.coordinator.installMarkerGestures(on: canvas)
+        }
+        viewport.map = map
+        return canvas
+    }
+
+    private func setInitialRegion(on map: MKMapView) {
         if let latest = points.max(by: { $0.savedAt < $1.savedAt }) {
             map.setRegion(FootprintViewport.neighborhood(around: latest.coordinate), animated: false)
         } else {
             map.setVisibleMapRect(.world, animated: false)
         }
-        map.delegate = context.coordinator
-        context.coordinator.installMarkerGestures(on: canvas)
-        viewport.map = map
-        return canvas
     }
 
     func updateUIView(_ canvas: FootprintMapCanvas, context: Context) {
@@ -140,10 +150,12 @@ struct FootprintMap: UIViewRepresentable {
         coordinator.move = move
         coordinator.allowsMoving = canMove && !isPicking
         coordinator.allowsSelection = !isPicking
-        coordinator.setMarkerBreathing(!isPicking && !reduceMotion, on: map)
+        coordinator.setMarkerBreathing(!isPreview && !isPicking && !reduceMotion, on: map)
         if coordinator.points != points {
+            if isPreview { setInitialRegion(on: map) }
             coordinator.updatePoints(points, on: map)
         }
+        guard !isPreview else { return }
         coordinator.setSelectedMarker(selectedID, on: map)
         if focusedID != coordinator.focusedID {
             coordinator.focusedID = focusedID

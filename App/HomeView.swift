@@ -2,6 +2,9 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(SpaceStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var mapTransition
+    @State private var mapPreviewViewport = FootprintViewport()
     @State private var destination: Destination?
     @State private var showsFootprints = false
 
@@ -58,7 +61,14 @@ struct HomeView: View {
             default: break
             }
         }
-        .fullScreenCover(isPresented: $showsFootprints) { FootprintMapScreen() }
+        .fullScreenCover(isPresented: $showsFootprints) {
+            if reduceMotion {
+                FootprintMapScreen()
+            } else {
+                FootprintMapScreen()
+                    .navigationTransition(.zoom(sourceID: "footprint-preview", in: mapTransition))
+            }
+        }
         .sheet(item: $destination) { item in
             NavigationStack {
                 switch item {
@@ -92,35 +102,44 @@ struct HomeView: View {
     }
 
     private var footprintCard: some View {
-        let count = store.data.footprints?.count ?? 0
+        let points = store.data.footprints ?? []
         return Button {
             showsFootprints = true
         } label: {
-            HStack(spacing: 14) {
-                Image(systemName: "map")
-                    .font(.title2)
-                    .foregroundStyle(SpaceStyle.homeAccent)
-                    .frame(width: 42, height: 42)
-                VStack(alignment: .leading, spacing: 5) {
+            VStack(spacing: 0) {
+                FootprintMap(points: points, viewport: mapPreviewViewport, isPicking: false,
+                             focusedID: nil, selectedID: nil, reduceMotion: true, canMove: false,
+                             move: { _, _ in false }, isPreview: true) { _ in }
+                    .frame(height: 164)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .matchedTransitionSource(id: "footprint-preview", in: mapTransition)
+
+                HStack(spacing: 11) {
+                    Image(systemName: "map")
+                        .foregroundStyle(SpaceStyle.homeAccent)
                     Text("足迹地图").font(.headline).foregroundStyle(.primary)
-                    Text("\(count) 条足迹").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Text("\(points.count) 条足迹").font(.subheadline).foregroundStyle(.secondary)
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(SpaceStyle.homeAccent)
                 }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(SpaceStyle.homeSurface, in: .rect(cornerRadius: 16))
+            .frame(maxWidth: .infinity)
+            .background(SpaceStyle.homeSurface)
+            .clipShape(.rect(cornerRadius: 16))
             .overlay {
                 RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.09))
+                    .allowsHitTesting(false)
             }
             .contentShape(.rect(cornerRadius: 16))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("足迹地图")
-        .accessibilityValue("\(count) 条足迹")
+        .accessibilityValue("\(points.count) 条足迹")
         .accessibilityIdentifier("home-footprints")
     }
 

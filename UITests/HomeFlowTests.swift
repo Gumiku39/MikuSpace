@@ -63,6 +63,7 @@ final class HomeFlowTests: XCTestCase {
 
         let entry = app.buttons["home-footprints"]
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(entry.frame.height, 150)
         entry.tap()
         let add = app.buttons["footprint-add"]
         XCTAssertTrue(add.waitForExistence(timeout: 8))
