@@ -69,7 +69,7 @@ struct FootprintMapScreen: View {
             }
         }
         .sheet(item: $selection) { point in
-            FootprintDetail(id: point.id, hasContent: point.photoID != nil || !point.note.isEmpty)
+            FootprintDetail(id: point.id, hasContent: !point.photoIDs.isEmpty || !point.note.isEmpty)
         }
         .alert("定位失败", isPresented: Binding(
             get: { locationError != nil },
@@ -361,8 +361,9 @@ private struct FootprintDetail: View {
     @State private var editing = false
     @State private var editingColor = false
     @State private var note = ""
-    @State private var selectedPhoto: PhotosPickerItem?
-    @State private var photo: UIImage?
+    @State private var selectedPhotos: [PhotosPickerItem] = []
+    @State private var displayedPhotoID: UUID?
+    @State private var photos: [UUID: UIImage] = [:]
     @State private var isLoading = false
     @State private var confirmsDelete = false
     let id: UUID
@@ -382,13 +383,8 @@ private struct FootprintDetail: View {
                     if editing {
                         noteEditor
                     } else {
-                        if let photo {
-                            Image(uiImage: photo)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(maxWidth: .infinity, maxHeight: 340)
-                                .clipShape(.rect(cornerRadius: 12))
-                                .accessibilityLabel("足迹照片")
+                        if !point.photoIDs.isEmpty {
+                            photoGallery(point.photoIDs)
                         }
                         if !point.note.isEmpty {
                             Text(point.note)
@@ -413,16 +409,16 @@ private struct FootprintDetail: View {
                 NavigationStack { FootprintColorEditor(id: point.id, color: point.color) }
             }
         }
-        .task(id: point?.photoID) { await loadPhoto() }
-        .onChange(of: selectedPhoto) { _, item in
-            guard let item else { return }
+        .task(id: point?.photoIDs) { await loadPhotos(point?.photoIDs ?? []) }
+        .onChange(of: selectedPhotos) { _, items in
+            guard !items.isEmpty, !isLoading else { return }
             isLoading = true
             Task {
                 defer {
                     isLoading = false
-                    selectedPhoto = nil
+                    selectedPhotos = []
                 }
-                await savePhoto(item)
+                await savePhotos(items)
             }
         }
         .modifier(ConfirmDelete(isPresented: $confirmsDelete, title: "删除这条足迹？") {
@@ -445,9 +441,13 @@ private struct FootprintDetail: View {
             }
             Spacer()
             Menu {
-                if point.photoID != nil {
-                    Button("移除照片", systemImage: "photo.badge.minus") {
-                        Task { await store.change { try $0.editFootprint(id) { $0.photoID = nil } } }
+                if let displayedPhotoID, point.photoIDs.contains(displayedPhotoID) {
+                    Button("移除当前照片", systemImage: "photo.badge.minus") {
+                        Task {
+                            await store.change {
+                                try $0.editFootprint(id) { $0.photoIDs.removeAll { $0 == displayedPhotoID } }
+                            }
+                        }
                     }
                 }
                 Button(role: .destructive) {
@@ -463,14 +463,43 @@ private struct FootprintDetail: View {
         }
     }
 
-    private func actions(for point: Footprint) -> some View {
-        HStack(spacing: 10) {
-            PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                Label(isLoading ? "读取照片…" : (point.photoID == nil ? "添加照片" : "更换照片"),
-                      systemImage: "photo")
+    private func photoGallery(_ ids: [UUID]) -> some View {
+        TabView(selection: $displayedPhotoID) {
+            ForEach(ids.indices, id: \.self) { index in
+                let photoID = ids[index]
+                Group {
+                    if let photo = photos[photoID] {
+                        Image(uiImage: photo)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(.rect(cornerRadius: 12))
+                    } else {
+                        Image(systemName: "photo")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.bottom, ids.count > 1 ? 24 : 0)
+                .accessibilityLabel("足迹照片，第 \(index + 1) 张，共 \(ids.count) 张")
+                .tag(Optional(photoID))
             }
-            .buttonStyle(HomeActionButtonStyle())
-            .disabled(isLoading || store.isWriting)
+        }
+        .tabViewStyle(.page(indexDisplayMode: ids.count > 1 ? .always : .never))
+        .frame(height: 270)
+    }
+
+    private func actions(for point: Footprint) -> some View {
+        let remaining = Footprint.maximumPhotoCount - point.photoIDs.count
+        return HStack(spacing: 10) {
+            if remaining > 0 {
+                PhotosPicker(selection: $selectedPhotos, maxSelectionCount: remaining,
+                             selectionBehavior: .ordered, matching: .images) {
+                    Label(isLoading ? "读取照片…" : "添加照片", systemImage: "photo")
+                }
+                .buttonStyle(HomeActionButtonStyle())
+                .disabled(isLoading || store.isWriting)
+            }
             Button {
                 note = point.note
                 editing = true
@@ -527,33 +556,44 @@ private struct FootprintDetail: View {
     private func finishEditing() {
         noteFocused = false
         editing = false
-        detent = point.map { $0.note.isEmpty && $0.photoID == nil ? .height(220) : .medium } ?? .height(220)
+        detent = point.map { $0.note.isEmpty && $0.photoIDs.isEmpty ? .height(220) : .medium } ?? .height(220)
     }
 
-    private func loadPhoto() async {
-        photo = nil
-        guard let photoID = point?.photoID else { return }
-        do {
-            let data = try await store.readFootprintPhoto(photoID)
-            try Task.checkCancellation()
-            guard point?.photoID == photoID else { return }
-            guard let decoded = UIImage(data: data) else { throw FootprintImageError.unreadable }
-            photo = decoded
-        } catch is CancellationError {
-            return
-        } catch {
-            if point?.photoID == photoID { store.report(error) }
+    private func loadPhotos(_ ids: [UUID]) async {
+        if !ids.contains(where: { $0 == displayedPhotoID }) {
+            displayedPhotoID = ids.first
+        }
+        photos = photos.filter { ids.contains($0.key) }
+        for photoID in ids where photos[photoID] == nil {
+            do {
+                let data = try await store.readFootprintPhoto(photoID)
+                try Task.checkCancellation()
+                guard let image = UIImage(data: data) else { throw FootprintImageError.unreadable }
+                photos[photoID] = image
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled { store.report(error) }
+            }
         }
     }
 
-    private func savePhoto(_ item: PhotosPickerItem) async {
+    private func savePhotos(_ items: [PhotosPickerItem]) async {
         do {
-            guard let data = try await item.loadTransferable(type: Data.self) else {
-                throw FootprintImageError.unreadable
+            var batch: [FootprintPhoto] = []
+            for item in items {
+                guard let data = try await item.loadTransferable(type: Data.self) else {
+                    throw FootprintImageError.unreadable
+                }
+                let jpeg = try await Task.detached(priority: .userInitiated) {
+                    try FootprintPhotoJPEG.make(from: data)
+                }.value
+                batch.append(FootprintPhoto(data: jpeg))
             }
-            let jpeg = try await Task.detached(priority: .userInitiated) { try FootprintPhotoJPEG.make(from: data) }.value
-            let media = FootprintPhoto(data: jpeg)
-            if await store.change(footprintPhoto: media, { try $0.editFootprint(id) { $0.photoID = media.id } }) {
+            if await store.change(footprintPhotos: batch, {
+                try $0.editFootprint(id) { $0.photoIDs.append(contentsOf: batch.map(\.id)) }
+            }) {
+                displayedPhotoID = batch.first?.id
                 detent = .medium
             }
         } catch {
