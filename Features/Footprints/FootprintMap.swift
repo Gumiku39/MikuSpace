@@ -8,9 +8,14 @@ extension Footprint {
 }
 
 extension FootprintColor {
-    var uiColor: UIColor {
-        UIColor(red: CGFloat(red) / 255, green: CGFloat(green) / 255,
-                blue: CGFloat(blue) / 255, alpha: 1)
+    var uiColor: UIColor { uiColor(brighteningBy: 0) }
+
+    func uiColor(brighteningBy amount: CGFloat) -> UIColor {
+        func component(_ value: UInt8) -> CGFloat {
+            let base = CGFloat(value) / 255
+            return base + (1 - base) * amount
+        }
+        return UIColor(red: component(red), green: component(green), blue: component(blue), alpha: 1)
     }
 
     init?(pickerColor: Color) {
@@ -256,7 +261,7 @@ final class FootprintAnnotation: NSObject, MKAnnotation {
 private final class FootprintMarker: MKAnnotationView {
     static let reuseID = "FootprintMarker"
     private static let breathingKey = "footprint-breathing"
-    private static let breathingPeriod: CFTimeInterval = 3
+    private static let breathingPeriod: CFTimeInterval = 1.2
     private let dot = UIView()
     private let ring = UIView()
     private var diameter: CGFloat = 8
@@ -272,6 +277,8 @@ private final class FootprintMarker: MKAnnotationView {
         isAccessibilityElement = true
         accessibilityTraits = .button
         dot.layer.borderWidth = 0.75
+        dot.layer.shadowOffset = .zero
+        dot.layer.shadowRadius = 4
         dot.isUserInteractionEnabled = false
         ring.layer.borderWidth = 1.25
         ring.isUserInteractionEnabled = false
@@ -306,10 +313,22 @@ private final class FootprintMarker: MKAnnotationView {
         guard breathes, window != nil, let point = annotation as? FootprintAnnotation,
               let tint = dot.backgroundColor else { return }
 
-        let animation = CABasicAnimation(keyPath: "backgroundColor")
-        animation.fromValue = tint.withAlphaComponent(0.65).cgColor
-        animation.toValue = tint.cgColor
-        animation.duration = Self.breathingPeriod / 2
+        let peak = point.color.uiColor(brighteningBy: 0.35).cgColor
+        dot.layer.shadowColor = peak
+
+        let brightening = CABasicAnimation(keyPath: "backgroundColor")
+        brightening.fromValue = tint.cgColor
+        brightening.toValue = peak
+        brightening.duration = Self.breathingPeriod / 2
+
+        let glow = CABasicAnimation(keyPath: "shadowOpacity")
+        glow.fromValue = 0
+        glow.toValue = 0.78
+        glow.duration = brightening.duration
+
+        let animation = CAAnimationGroup()
+        animation.animations = [brightening, glow]
+        animation.duration = brightening.duration
         animation.autoreverses = true
         animation.repeatCount = .infinity
         animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -342,6 +361,7 @@ private final class FootprintMarker: MKAnnotationView {
         dot.bounds.size = CGSize(width: diameter, height: diameter)
         dot.center = center
         dot.layer.cornerRadius = diameter / 2
+        dot.layer.shadowPath = CGPath(ellipseIn: dot.bounds, transform: nil)
         let outer = diameter + 7
         ring.frame = CGRect(x: center.x - outer / 2, y: center.y - outer / 2, width: outer, height: outer)
         ring.layer.cornerRadius = outer / 2
