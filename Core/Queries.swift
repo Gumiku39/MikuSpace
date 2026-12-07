@@ -24,66 +24,6 @@ extension SpaceData {
         let start = calendar.startOfDay(for: date)
         return countdowns.filter { $0.targetDate >= start }.sorted { $0.targetDate < $1.targetDate }
     }
-
-    func monthlyReport(for date: Date, calendar: Calendar = .current) -> MonthlyReport {
-        let interval = calendar.dateInterval(of: .month, for: date)
-        let records = transactions.filter { record in
-            guard let interval else { return false }
-            return record.date >= interval.start && record.date < interval.end
-        }.sorted { $0.date > $1.date }
-
-        var expenses: Int64 = 0
-        var income: Int64 = 0
-        var groups: [UUID?: Int64] = [:]
-        for record in records {
-            switch record.kind {
-            case .expense:
-                expenses += record.cents
-                groups[record.categoryID, default: 0] += record.cents
-            case .income:
-                income += record.cents
-            }
-        }
-        let names = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0.name) })
-        var categoryTotals: [CategoryTotal] = []
-        for (categoryID, cents) in groups {
-            let title = categoryID.flatMap { names[$0] } ?? "未分类"
-            categoryTotals.append(CategoryTotal(id: categoryID, title: title, cents: cents))
-        }
-        categoryTotals.sort { left, right in
-            if left.cents != right.cents { return left.cents > right.cents }
-            return left.title < right.title
-        }
-        return MonthlyReport(
-            records: records,
-            expenseCents: expenses,
-            incomeCents: income,
-            budgetCents: monthlyBudgetCents,
-            categoryTotals: categoryTotals
-        )
-    }
-}
-
-struct CategoryTotal: Identifiable, Sendable {
-    let id: UUID?
-    let title: String
-    let cents: Int64
-}
-
-struct MonthlyReport: Sendable {
-    let records: [LedgerEntry]
-    let expenseCents: Int64
-    let incomeCents: Int64
-    let budgetCents: Int64?
-    let categoryTotals: [CategoryTotal]
-
-    private var availableCents: Int64? { budgetCents.map { $0 + incomeCents } }
-
-    var remainingCents: Int64? { availableCents.map { $0 - expenseCents } }
-
-    var budgetFraction: Double? {
-        availableCents.map { min(1, Double(expenseCents) / Double($0)) }
-    }
 }
 
 extension Countdown {
@@ -132,12 +72,8 @@ extension SpaceData {
         let today = calendar.startOfDay(for: now)
         let unfinished = orderedTodos.filter { $0.completedAt == nil }
         let countdowns = upcomingCountdowns(at: today, calendar: calendar)
-        var months: [Date: MonthlyReport] = [:]
         return (0..<7).compactMap { offset in
-            guard let day = calendar.date(byAdding: .day, value: offset, to: today),
-                  let month = calendar.dateInterval(of: .month, for: day)?.start else { return nil }
-            if months[month] == nil { months[month] = monthlyReport(for: day, calendar: calendar) }
-            let budget = months[month]?.dailyBudget(on: day, calendar: calendar)
+            guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { return nil }
             let count = unfinished.lazy.filter { item in
                 item.dueDate.map { calendar.startOfDay(for: $0) <= day } ?? true
             }.count
@@ -150,8 +86,7 @@ extension SpaceData {
             } else {
                 deadline = event.map { .init(title: $0.title, date: $0.targetDate, destination: .countdowns) }
             }
-            return WidgetDashboard(day: day, taskCount: count, deadline: deadline,
-                                   budgetBalance: budget.map { $0.remaining - $0.overage })
+            return WidgetDashboard(day: day, taskCount: count, deadline: deadline)
         }
     }
 }

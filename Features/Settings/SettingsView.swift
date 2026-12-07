@@ -37,10 +37,6 @@ struct SettingsView: View {
                 NavigationLink("倒计时记录") { CountdownList() }.disabled(store.loadFailed || busy)
                 LabeledContent("桌面小组件", value: DashboardFile.url != nil ? "可共享数据" : "未获得共享权限")
             }
-            Section("消费") {
-                NavigationLink("DeepSeek 扫账单") { ReceiptAPISettings() }
-                NavigationLink("订阅续费") { SubscriptionList() }.disabled(store.loadFailed || busy)
-            }
             Section("数据") {
                 Button("导出备份", systemImage: "square.and.arrow.up") {
                     Task { await prepareExport() }
@@ -54,6 +50,7 @@ struct SettingsView: View {
                 .disabled(busy)
             }
             Section("提醒") {
+                NavigationLink("订阅续费") { SubscriptionList() }.disabled(store.loadFailed || busy)
                 LabeledContent("本地通知", value: allowsAlerts ? "已开启" : "未开启")
                 if !allowsAlerts {
                     Button("开启通知", systemImage: "bell") {
@@ -100,7 +97,7 @@ struct SettingsView: View {
             let data = snapshot.data
             Text("""
                 \(snapshot.savedAt.formatted(date: .abbreviated, time: .shortened))
-                \(data.todos.count) 条待办、\(data.countdowns.count) 个倒计时、\(data.transactions.count) 笔账单、\(data.subscriptions?.count ?? 0) 项订阅、\(data.footprints?.count ?? 0) 条足迹。替换前会保留本机数据的恢复点。
+                \(data.todos.count) 条待办、\(data.countdowns.count) 个倒计时、\(data.subscriptions?.count ?? 0) 项订阅、\(data.footprints?.count ?? 0) 条足迹。替换前会保留本机数据的恢复点。
                 """)
         }
         .interactiveDismissDisabled(busy)

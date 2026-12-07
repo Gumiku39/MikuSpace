@@ -44,31 +44,13 @@ final class SpaceTests: XCTestCase {
         XCTAssertEqual(state.todos.count, 1)
     }
 
-    func testReportSeparatesIncomeAndMonthBoundary() throws {
-        let month = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 1)))
-        var state = SpaceData.fresh()
-        let category = try XCTUnwrap(state.categories.first)
-        state.monthlyBudgetCents = 1000
-        state.transactions = [
-            LedgerEntry(cents: 1300, categoryID: category.id, date: month),
-            LedgerEntry(kind: .income, cents: 500, date: month),
-            LedgerEntry(cents: 75, date: month.addingTimeInterval(-1))
-        ]
-        let report = state.monthlyReport(for: month, calendar: calendar)
-        XCTAssertEqual(report.expenseCents, 1300)
-        XCTAssertEqual(report.incomeCents, 500)
-        XCTAssertEqual(report.remainingCents, 200)
-        XCTAssertEqual(try XCTUnwrap(report.budgetFraction), 1300.0 / 1500.0, accuracy: 0.000001)
-        XCTAssertEqual(report.categoryTotals.first?.cents, 1300)
-        XCTAssertThrowsError(try state.removeCategory(category.id))
-    }
-
-    func testValidationRejectsDanglingIDsAndDuplicateCategories() {
-        var state = SpaceData.fresh()
+    func testValidationRejectsDanglingIDsAndDuplicateCountdowns() {
+        var state = SpaceData()
         state.todos = [Todo(title: "无效关联", eventID: UUID())]
         XCTAssertThrowsError(try state.validate())
         state.todos = []
-        state.categories.append(SpendingCategory(name: " 餐饮 ", kind: .expense))
+        let event = Countdown(title: "考试")
+        state.countdowns = [event, event]
         XCTAssertThrowsError(try state.validate())
     }
 
@@ -83,15 +65,15 @@ final class SpaceTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = SnapshotFile(directory: directory)
-        var old = SpaceData.fresh()
+        var old = SpaceData()
         old.todos.append(Todo(title: "原有待办"))
         try file.save(old)
-        let incoming = SpaceData.fresh()
+        let incoming = SpaceData()
         try file.restore(Snapshot(data: incoming), replacing: old)
         XCTAssertEqual(try file.load()?.data, incoming)
         XCTAssertEqual(try file.recoveryPoint()?.data, old)
         var broken = incoming
-        broken.monthlyBudgetCents = -1
+        broken.todos.append(Todo(title: ""))
         XCTAssertThrowsError(try file.restore(Snapshot(data: broken), replacing: incoming))
         XCTAssertEqual(try file.load()?.data, incoming)
     }
@@ -109,120 +91,7 @@ final class SpaceTests: XCTestCase {
         XCTAssertEqual(queue.last?.title, "60")
     }
 
-    func testDailyBudgetIncludesTodayAndRebalancesTomorrow() throws {
-        let today = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 4, day: 29)))
-        var state = SpaceData.fresh()
-        state.monthlyBudgetCents = 20001
-        state.transactions = [LedgerEntry(cents: 10000, date: today.addingTimeInterval(-86400)),
-                              LedgerEntry(cents: 1800, date: today)]
-        let daily = try XCTUnwrap(state.monthlyReport(for: today, calendar: calendar).dailyBudget(on: today, calendar: calendar))
-        XCTAssertEqual(daily.target, 5000)
-        XCTAssertEqual(daily.remaining, 3200)
-        let tomorrow = today.addingTimeInterval(86400)
-        XCTAssertEqual(state.monthlyReport(for: tomorrow, calendar: calendar).dailyBudget(on: tomorrow, calendar: calendar)?.target, 8201)
-    }
-
-    func testReceiptExtractsPaymentAndFlagsAmbiguity() {
-        let receipt = Receipt(text: "微信支付\n支付成功\n￥12.80\n收款方：学校食堂\n交易单号：123456789001")
-        XCTAssertEqual(receipt.cents, 1280)
-        XCTAssertEqual(receipt.merchant, "学校食堂")
-        XCTAssertTrue(receipt.eligible)
-        XCTAssertEqual(receipt.transactionID, "123456789001")
-        XCTAssertNil(Receipt(text: "￥12.80\n￥6.50").cents)
-        XCTAssertFalse(Receipt(text: "付款成功\n退款成功\n￥12.80").eligible)
-    }
-
-    func testDeepSeekReceiptUsesExactAmountAndOnlyMatchingCategories() throws {
-        let category = SpendingCategory(name: "餐饮", kind: .expense)
-        let json = """
-            {"result":"expense","currency":"CNY","amount":"12.80","merchant":"学校食堂",
-             "item":"午餐","channel":"wechat","paidAt":"2026-01-15 12:35:00",
-             "transactionID":"123456789001","categoryID":"\(category.id.uuidString)"}
-            """
-        let receipt = try JSONDecoder().decode(DeepSeekReceipt.self, from: Data(json.utf8))
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let parsed = try XCTUnwrap(receipt.draft(categories: [category], key: "test", now: now))
-        XCTAssertEqual(parsed.entry.cents, 1_280)
-        XCTAssertEqual(parsed.entry.categoryID, category.id)
-        XCTAssertEqual(parsed.entry.note, "学校食堂 · 午餐")
-        XCTAssertEqual(receipt.reference, "wechat:123456789001")
-        XCTAssertNil(parsed.warning)
-        let wrongKind = SpendingCategory(id: category.id, name: "餐饮", kind: .income)
-        XCTAssertNil(receipt.draft(categories: [wrongKind], key: "test", now: now)?.entry.categoryID)
-    }
-
-    func testDeepSeekReceiptLeavesAmbiguousAmountBlankAndRejectsOtherCurrencies() throws {
-        let input = #"{"result":"expense","currency":"CNY","paidAt":"2026-02-30"}"#
-        let receipt = try JSONDecoder().decode(DeepSeekReceipt.self, from: Data(input.utf8))
-        let parsed = try XCTUnwrap(receipt.draft(categories: [], key: "test"))
-        XCTAssertEqual(parsed.entry.cents, 0)
-        XCTAssertNotNil(parsed.warning)
-        let foreign = #"{"result":"expense","currency":"JPY","amount":"1200"}"#
-        let foreignReceipt = try JSONDecoder().decode(DeepSeekReceipt.self, from: Data(foreign.utf8))
-        XCTAssertNil(foreignReceipt.draft(categories: [], key: "test"))
-    }
-
-    func testReceiptBatchMatchesDailyTotalWithoutImportingIt() throws {
-        let json = """
-            {"reportedExpenseTotal":"60.00","transactions":[
-              {"result":"expense","currency":"CNY","amount":"17.95","paidAt":"2026-09-12 19:27"},
-              {"result":"expense","currency":"CNY","amount":"31.10","paidAt":"2026-09-12 18:26"},
-              {"result":"expense","currency":"CNY","amount":"6.40","merchant":"服务商","paidAt":"2026-09-12 15:21"},
-              {"result":"expense","currency":"CNY","amount":"2.30","paidAt":"2026-09-12 12:45"},
-              {"result":"expense","currency":"CNY","amount":"2.25","merchant":"服务商","paidAt":"2026-09-12 10:18"}
-            ]}
-            """
-        let batch = try JSONDecoder().decode(DeepSeekReceiptBatch.self, from: Data(json.utf8))
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let review = batch.review(imageKey: "image", categories: [], now: now, timeZone: calendar.timeZone)
-        let entries = review.drafts.map(\.entry)
-        XCTAssertTrue(review.isBatch)
-        XCTAssertEqual(review.reportedExpenseCents, 6_000)
-        XCTAssertEqual(review.recognizedExpenseCents, 6_000)
-        XCTAssertEqual(entries.map(\.cents), [1_795, 3_110, 640, 230, 225])
-        XCTAssertEqual(entries.compactMap(\.receiptKey), (1...5).map { "image:\($0)" })
-        XCTAssertEqual(entries.map { calendar.component(.hour, from: $0.date) }, [19, 18, 15, 12, 10])
-        XCTAssertEqual(entries.map { calendar.component(.day, from: $0.date) }, [12, 12, 12, 12, 12])
-        XCTAssertEqual(review.skippedCount, 0)
-
-        var data = SpaceData.fresh()
-        try data.importReceiptEntries([entries[1]])
-        XCTAssertThrowsError(try data.importReceiptEntries(entries))
-        XCTAssertEqual(data.transactions, [entries[1]])
-        let remaining = review.newDrafts(excluding: data.transactions).map(\.entry)
-        try data.importReceiptEntries(remaining)
-        XCTAssertEqual(data.transactions.count, 5)
-        XCTAssertTrue(review.newDrafts(excluding: data.transactions).isEmpty)
-    }
-
-    func testReceiptBatchKeepsValidRowsAndFlagsMissingAmounts() throws {
-        let json = """
-            {"reportedExpenseTotal":"18.00","transactions":[
-              {"result":"expense","currency":"CNY","paidAt":"2026-09-12"},
-              {"result":"invalid","currency":"CNY","amount":"8.00"},
-              {"result":"expense","currency":"CNY","amount":"10.00","categoryID":"invalid","paidAt":"2026-09-12"}
-            ]}
-            """
-        let batch = try JSONDecoder().decode(DeepSeekReceiptBatch.self, from: Data(json.utf8))
-        let review = batch.review(imageKey: "partial", categories: [], now: Date(timeIntervalSince1970: 1_800_000_000))
-        XCTAssertEqual(review.recognizedExpenseCents, 1_000)
-        XCTAssertEqual(review.skippedCount, 1)
-        XCTAssertEqual(review.drafts.compactMap { $0.entry.receiptKey }, ["partial:1", "partial:3"])
-        XCTAssertEqual(review.drafts.first?.entry.cents, 0)
-        XCTAssertNotNil(review.drafts.first?.warning)
-        XCTAssertNil(review.drafts.last?.entry.categoryID)
-    }
-
-    func testSingleReceiptRetainsLegacyImageKey() throws {
-        let json = #"{"transactions":[{"result":"expense","currency":"CNY","amount":"8.50"}]}"#
-        let batch = try JSONDecoder().decode(DeepSeekReceiptBatch.self, from: Data(json.utf8))
-        let review = batch.review(imageKey: "old-image", categories: [])
-        XCTAssertFalse(review.isBatch)
-        XCTAssertEqual(review.drafts.first?.entry.receiptKey, "old-image")
-        XCTAssertTrue(review.newDrafts(excluding: [LedgerEntry(cents: 850, receiptKey: "old-image")]).isEmpty)
-    }
-
-    func testVersionOneHistorySurvivesOpeningAndSavingInNewVersion() throws {
+    func testVersionOneKeepsNonLedgerRecordsAndMigratesBothLocalFiles() throws {
         // Frozen document in the shipping 1.0 format, independent of the current encoder.
         let original = #"""
         {"version":1,"savedAt":100,"data":{
@@ -236,42 +105,36 @@ final class SpaceTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data(original.utf8).write(to: directory.appendingPathComponent("space.json"))
         let file = SnapshotFile(directory: directory)
-        let old = try XCTUnwrap(file.load()?.data)
-        XCTAssertEqual(old.todos.first?.title, "交报告")
-        XCTAssertNotNil(old.todos.first?.completedAt)
-        XCTAssertEqual(old.todos.first?.eventID, old.countdowns.first?.id)
-        XCTAssertEqual(old.transactions.first?.categoryID, old.categories.first?.id)
-        XCTAssertEqual(old.transactions.first?.cents, 1250)
-        XCTAssertNil(old.transactions.first?.receiptKey)
-        XCTAssertEqual(old.monthlyBudgetCents, 150000)
-        XCTAssertEqual(old.homeLayout?.visible, [.countdowns, .todos])
-        var next = old
-        next.transactions.append(LedgerEntry(cents: 860, note: "早饭", receiptKey: "new-receipt"))
+        let originalBytes = Data(original.utf8)
+        try originalBytes.write(to: file.dataURL)
+        try originalBytes.write(to: file.recoveryURL)
+
+        let updated = try XCTUnwrap(file.load())
+        XCTAssertEqual(updated.version, Snapshot.currentVersion)
+        XCTAssertEqual(updated.data.todos.first?.title, "交报告")
+        XCTAssertNotNil(updated.data.todos.first?.completedAt)
+        XCTAssertEqual(updated.data.todos.first?.eventID, updated.data.countdowns.first?.id)
+        XCTAssertEqual(updated.data.homeLayout?.visible, [.countdowns, .todos, .footprints])
+
+        for url in [file.dataURL, file.recoveryURL] {
+            let migrated = try Data(contentsOf: url)
+            let contents = try XCTUnwrap(JSONSerialization.jsonObject(with: migrated) as? [String: Any])
+            let records = try XCTUnwrap(contents["data"] as? [String: Any])
+            for key in ["transactions", "categories", "monthlyBudgetCents", "merchantCategories"] {
+                XCTAssertNil(records[key])
+            }
+            XCTAssertEqual(try Snapshot.decode(migrated), updated)
+        }
+
+        var next = updated.data
+        next.homeLayout?.hidden.insert(.footprints)
+        next.todos.append(Todo(title: "新待办"))
         try file.save(next)
         XCTAssertEqual(try file.load()?.data, next)
+        XCTAssertEqual(try file.load()?.data.homeLayout?.visible, [.countdowns, .todos])
     }
 
-
-    func testRememberedMerchantCategoryOverridesPredictionForSameDirection() {
-        var data = SpaceData.fresh()
-        let life = data.categories.first { $0.name == "生活" }!.id
-        let food = data.categories.first { $0.name == "餐饮" }!.id
-        let predicted = LedgerEntry(cents: 1200, categoryID: life, sourceMerchant: " Campus　CAFE ")
-        var corrected = predicted
-        corrected.categoryID = food
-        data.rememberMerchantCategory(for: corrected, replacing: predicted)
-        let future = LedgerEntry(cents: 900, categoryID: life, sourceMerchant: "campus cafe")
-        XCTAssertEqual(data.applyingMerchantCategory(to: future).categoryID, food)
-        let income = LedgerEntry(kind: .income, cents: 900, sourceMerchant: "campus cafe")
-        XCTAssertEqual(data.applyingMerchantCategory(to: income), income)
-
-        var cleared = corrected
-        cleared.categoryID = nil
-        data.rememberMerchantCategory(for: cleared, replacing: corrected)
-        XCTAssertNil(data.applyingMerchantCategory(to: future).categoryID)
-    }
 
     func testMonthlySubscriptionKeepsEndOfMonthAnchorAndRecordsOnlyOnce() throws {
         let jan = calendar.date(from: DateComponents(year: 2028, month: 1, day: 31))!
@@ -283,55 +146,28 @@ final class SpaceTests: XCTestCase {
         let reminders = item.reminders(after: jan, calendar: calendar)
         XCTAssertEqual(calendar.dateComponents([.month, .day, .hour], from: reminders.first!.date),
                        DateComponents(month: 2, day: 26, hour: 9))
-        var data = SpaceData.fresh()
+        var data = SpaceData()
         data.saveSubscription(item)
-        try data.recordRenewal(for: item.id, due: feb, paidOn: feb, cents: 1_999, now: feb, calendar: calendar)
-        XCTAssertThrowsError(try data.recordRenewal(for: item.id, due: feb, paidOn: feb, cents: 1_999,
+        try data.recordRenewal(for: item.id, due: feb, now: feb, calendar: calendar)
+        XCTAssertThrowsError(try data.recordRenewal(for: item.id, due: feb,
                                                     now: feb, calendar: calendar))
-        XCTAssertEqual(data.transactions.map(\.cents), [1_999])
         XCTAssertEqual(data.subscriptions?.first?.upcoming(on: feb, calendar: calendar), mar)
         let restored = try Snapshot.decode(Snapshot(data: data).encoded())
         XCTAssertEqual(restored.data.subscriptions, data.subscriptions)
     }
 
-    func testWidgetDashboardProjectsTomorrowAndMatchesLedgerBudget() {
+    func testWidgetDashboardProjectsTomorrow() {
         let today = calendar.date(from: DateComponents(year: 2026, month: 8, day: 10))!
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: today)!
-        var data = SpaceData.fresh()
+        var data = SpaceData()
         data.todos = [Todo(title: "今天要做"), Todo(title: "明天提交", dueDate: tomorrow)]
         data.countdowns = [Countdown(title: "今天的截止事项", targetDate: today)]
-        data.monthlyBudgetCents = 22_000
-        data.transactions = [LedgerEntry(cents: 200, date: today)]
         let entries = data.widgetDashboards(starting: today, calendar: calendar)
         XCTAssertEqual(entries.count, 7)
         XCTAssertEqual(entries[0].taskCount, 1)
         XCTAssertEqual(entries[0].deadline?.destination, .countdowns)
-        XCTAssertEqual(entries[0].budgetBalance, 800)
         XCTAssertEqual(entries[1].taskCount, 2)
         XCTAssertEqual(entries[1].deadline?.title, "明天提交")
-    }
-
-    func testIncomeRecalculatesBudgetForItsMonth() throws {
-        let day = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 5)))
-        let yesterday = day.addingTimeInterval(-86_400)
-        let lastMonth = try XCTUnwrap(calendar.date(byAdding: .month, value: -1, to: day))
-        var data = SpaceData.fresh()
-        data.monthlyBudgetCents = 180_000
-        data.transactions = [
-            LedgerEntry(kind: .income, cents: 8000, date: lastMonth),
-            LedgerEntry(cents: 33_726, date: yesterday)
-        ]
-        func check(_ remaining: Int64, _ daily: Int64) {
-            let report = data.monthlyReport(for: day, calendar: calendar)
-            XCTAssertEqual(report.expenseCents, 33_726)
-            XCTAssertEqual(report.remainingCents, remaining)
-            XCTAssertEqual(report.dailyBudget(on: day, calendar: calendar)?.remaining, daily)
-        }
-        check(146_274, 5417)
-        data.transactions.append(LedgerEntry(kind: .income, cents: 7000, date: day))
-        check(153_274, 5676)
-        data.transactions.removeLast()
-        check(146_274, 5417)
     }
 
     func testFootprintMarkersStaySeparateAndGrowAsMapZoomsOut() throws {
@@ -339,7 +175,7 @@ final class SpaceTests: XCTestCase {
         let first = Footprint(latitude: 35.9, longitude: 120.2, savedAt: morning)
         let second = Footprint(latitude: 35.9, longitude: 120.2, savedAt: morning.addingTimeInterval(3600),
                                color: FootprintColor(red: 255, green: 100, blue: 48))
-        var data = SpaceData.fresh()
+        var data = SpaceData()
         data.addFootprint(first)
         data.addFootprint(second)
         let decoded = try Snapshot.decode(Snapshot(data: data).encoded())
@@ -360,7 +196,7 @@ final class SpaceTests: XCTestCase {
         let other = SnapshotFile(directory: directory.appendingPathComponent("other"))
         let photo = FootprintPhoto(data: Data([0xFF, 0xD8, 0xFF, 0xD9]))
         let point = Footprint(latitude: 35.9, longitude: 120.2, note: "海边", photoID: photo.id)
-        var data = SpaceData.fresh()
+        var data = SpaceData()
         data.addFootprint(point)
         try local.save(data, photos: [photo])
         XCTAssertNil(try local.load()?.footprintPhotos)
@@ -372,7 +208,7 @@ final class SpaceTests: XCTestCase {
         XCTAssertEqual(restored.footprints?.first?.note, "海边")
         XCTAssertEqual(try other.readPhoto(restoredID), photo.data)
 
-        let blank = SpaceData.fresh()
+        let blank = SpaceData()
         try local.restore(Snapshot(data: blank), replacing: data)
         XCTAssertEqual(try local.readPhoto(photo.id), photo.data)
         XCTAssertEqual(try local.recoveryPoint()?.footprintPhotos?[photo.id], photo.data)
@@ -388,7 +224,7 @@ final class SpaceTests: XCTestCase {
         let photos = (1...4).map { FootprintPhoto(data: Data([0xFF, 0xD8, 0xFF, UInt8($0), 0xD9])) }
         let original = Footprint(latitude: 35.9, longitude: 120.2, note: "海边", photoID: photos[0].id,
                                  color: FootprintColor(red: 25, green: 150, blue: 200))
-        var data = SpaceData.fresh()
+        var data = SpaceData()
         data.addFootprint(original)
         try local.save(data, photos: [photos[0]])
 

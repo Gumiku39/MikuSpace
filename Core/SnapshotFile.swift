@@ -8,7 +8,11 @@ struct SnapshotFile: Sendable {
 
     func load() throws -> Snapshot? {
         guard FileManager.default.fileExists(atPath: dataURL.path) else { return nil }
-        return try Self.read(dataURL)
+        let current = try upgrade(try Self.read(dataURL), at: dataURL)
+        if let recovery = try? Self.read(recoveryURL) {
+            _ = try upgrade(recovery, at: recoveryURL)
+        }
+        return current
     }
 
     func recoveryPoint() throws -> Snapshot? {
@@ -142,6 +146,14 @@ struct SnapshotFile: Sendable {
             throw SpaceError.tooLarge
         }
         return try Data(contentsOf: url)
+    }
+
+    private func upgrade(_ snapshot: Snapshot, at target: URL) throws -> Snapshot {
+        guard snapshot.version < Snapshot.currentVersion else { return snapshot }
+        let upgraded = Snapshot(data: snapshot.data, savedAt: snapshot.savedAt,
+                                footprintPhotos: snapshot.footprintPhotos)
+        try write(upgraded.encoded(), to: target)
+        return upgraded
     }
 
     private func write(_ bytes: Data, to target: URL) throws {

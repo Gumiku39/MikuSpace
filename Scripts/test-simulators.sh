@@ -65,12 +65,13 @@ from pathlib import Path
 
 old, new = [json.loads(Path(path).read_bytes())["data"] for path in sys.argv[1:]]
 assert old["todos"] and any("completedAt" in row for row in old["todos"])
-for key in ("todos", "countdowns", "transactions", "categories"):
-    by_id = {row["id"]: row for row in new[key]}
-    for row in old[key]:
+for key in ("todos", "countdowns", "footprints", "subscriptions"):
+    by_id = {row["id"]: row for row in (new.get(key) or [])}
+    for row in (old.get(key) or []):
         assert by_id[row["id"]] == row, (key, row["id"])
 assert len(new["todos"]) > len(old["todos"]), "New build did not save alongside history"
-print("Verified existing iPhone app data after 1.0 to 1.1 installation and a new write")
+assert not {"transactions", "categories", "monthlyBudgetCents", "merchantCategories"}.intersection(new)
+print("Verified the upgrade preserves non-ledger records and removes the old ledger")
 PYTHON
   fi
   xcrun simctl shutdown "$udid" || true
