@@ -4,8 +4,8 @@ struct Footprint: Codable, Equatable, Identifiable, Sendable {
     static let maximumPhotoCount = 4
 
     var id = UUID()
-    let latitude: Double
-    let longitude: Double
+    var latitude: Double
+    var longitude: Double
     var savedAt: Date = .now
     var note = ""
     var photoID: UUID?
@@ -30,7 +30,7 @@ struct Footprint: Codable, Equatable, Identifiable, Sendable {
 
     static func markerDiameter(metersPerPoint: Double) -> Double {
         let zoom = min(1, max(0, log10(max(8, metersPerPoint) / 8) / 2.5))
-        return 8 + zoom * 5
+        return 12 + zoom * 4
     }
 }
 
@@ -60,6 +60,13 @@ extension SpaceData {
     mutating func addFootprint(_ point: Footprint) {
         if footprints == nil { footprints = [] }
         footprints?.append(point)
+    }
+
+    mutating func moveFootprint(_ id: UUID, latitude: Double, longitude: Double) throws {
+        try editFootprint(id) {
+            $0.latitude = latitude
+            $0.longitude = longitude
+        }
     }
 
     mutating func editFootprint(_ id: UUID, _ edit: (inout Footprint) -> Void) throws {
