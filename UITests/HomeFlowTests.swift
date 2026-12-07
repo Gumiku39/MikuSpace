@@ -98,7 +98,20 @@ final class HomeFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["位置已保存"].waitForExistence(timeout: 6))
         XCTAssertTrue(add.exists)
 
-        app.buttons["返回首页"].tap()
-        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        let marker = app.buttons.matching(identifier: "footprint-marker").firstMatch
+        XCTAssertTrue(marker.waitForExistence(timeout: 8))
+        let detail = app.staticTexts["已保存的位置"]
+        let start = marker.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.65)
+        XCTAssertFalse(detail.exists)
+
+        let originalX = marker.frame.midX
+        start.press(forDuration: 0.65, thenDragTo: start.withOffset(CGVector(dx: 54, dy: 28)))
+        XCTAssertFalse(detail.exists)
+        let markerMoved = NSPredicate { _, _ in marker.exists && abs(marker.frame.midX - originalX) > 20 }
+        wait(for: [XCTNSPredicateExpectation(predicate: markerMoved, object: nil)], timeout: 8)
+
+        marker.tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 8))
     }
 }
