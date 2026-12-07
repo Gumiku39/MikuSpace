@@ -22,7 +22,8 @@ struct FootprintMapScreen: View {
         VStack(spacing: 0) {
             header
             FootprintMap(points: store.data.footprints ?? [], viewport: viewport, isPicking: isPicking,
-                         focusedID: focusedID, selectedID: selection?.id, reduceMotion: reduceMotion) { id in
+                         focusedID: focusedID, selectedID: selection?.id, reduceMotion: reduceMotion,
+                         canMove: !store.isWriting && selection == nil, move: moveFootprint) { id in
                 selection = store.data.footprints?.first { $0.id == id }
             }
             .overlay {
@@ -69,7 +70,7 @@ struct FootprintMapScreen: View {
             }
         }
         .sheet(item: $selection) { point in
-            FootprintDetail(id: point.id, hasContent: point.photoID != nil || !point.note.isEmpty)
+            FootprintDetail(id: point.id, hasContent: !point.photoIDs.isEmpty || !point.note.isEmpty)
         }
         .alert("定位失败", isPresented: Binding(
             get: { locationError != nil },
@@ -234,6 +235,14 @@ struct FootprintMapScreen: View {
         }
     }
 
+    private func moveFootprint(_ id: UUID, to coordinate: CLLocationCoordinate2D) async -> Bool {
+        let saved = await store.change {
+            try $0.moveFootprint(id, latitude: coordinate.latitude, longitude: coordinate.longitude)
+        }
+        if saved { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        return saved
+    }
+
     private func undo(_ id: UUID) async {
         if await store.change({ $0.footprints?.removeAll { $0.id == id } }) {
             if undoID == id { undoID = nil }
@@ -361,8 +370,9 @@ private struct FootprintDetail: View {
     @State private var editing = false
     @State private var editingColor = false
     @State private var note = ""
-    @State private var selectedPhoto: PhotosPickerItem?
-    @State private var photo: UIImage?
+    @State private var selectedPhotos: [PhotosPickerItem] = []
+    @State private var displayedPhotoID: UUID?
+    @State private var photos: [UUID: UIImage] = [:]
     @State private var isLoading = false
     @State private var confirmsDelete = false
     let id: UUID
@@ -382,13 +392,8 @@ private struct FootprintDetail: View {
                     if editing {
                         noteEditor
                     } else {
-                        if let photo {
-                            Image(uiImage: photo)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(maxWidth: .infinity, maxHeight: 340)
-                                .clipShape(.rect(cornerRadius: 12))
-                                .accessibilityLabel("足迹照片")
+                        if !point.photoIDs.isEmpty {
+                            photoGallery(point.photoIDs)
                         }
                         if !point.note.isEmpty {
                             Text(point.note)
@@ -413,16 +418,16 @@ private struct FootprintDetail: View {
                 NavigationStack { FootprintColorEditor(id: point.id, color: point.color) }
             }
         }
-        .task(id: point?.photoID) { await loadPhoto() }
-        .onChange(of: selectedPhoto) { _, item in
-            guard let item else { return }
+        .task(id: point?.photoIDs) { await loadPhotos(point?.photoIDs ?? []) }
+        .onChange(of: selectedPhotos) { _, items in
+            guard !items.isEmpty, !isLoading else { return }
             isLoading = true
             Task {
                 defer {
                     isLoading = false
-                    selectedPhoto = nil
+                    selectedPhotos = []
                 }
-                await savePhoto(item)
+                await savePhotos(items)
             }
         }
         .modifier(ConfirmDelete(isPresented: $confirmsDelete, title: "删除这条足迹？") {
@@ -445,9 +450,13 @@ private struct FootprintDetail: View {
             }
             Spacer()
             Menu {
-                if point.photoID != nil {
-                    Button("移除照片", systemImage: "photo.badge.minus") {
-                        Task { await store.change { try $0.editFootprint(id) { $0.photoID = nil } } }
+                if let displayedPhotoID, point.photoIDs.contains(displayedPhotoID) {
+                    Button("移除当前照片", systemImage: "photo.badge.minus") {
+                        Task {
+                            await store.change {
+                                try $0.editFootprint(id) { $0.photoIDs.removeAll { $0 == displayedPhotoID } }
+                            }
+                        }
                     }
                 }
                 Button(role: .destructive) {
@@ -463,14 +472,43 @@ private struct FootprintDetail: View {
         }
     }
 
-    private func actions(for point: Footprint) -> some View {
-        HStack(spacing: 10) {
-            PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                Label(isLoading ? "读取照片…" : (point.photoID == nil ? "添加照片" : "更换照片"),
-                      systemImage: "photo")
+    private func photoGallery(_ ids: [UUID]) -> some View {
+        TabView(selection: $displayedPhotoID) {
+            ForEach(ids.indices, id: \.self) { index in
+                let photoID = ids[index]
+                Group {
+                    if let photo = photos[photoID] {
+                        Image(uiImage: photo)
+                            .resizable()
+                            .scaledToFit()
+                            .clipShape(.rect(cornerRadius: 12))
+                    } else {
+                        Image(systemName: "photo")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.bottom, ids.count > 1 ? 24 : 0)
+                .accessibilityLabel("足迹照片，第 \(index + 1) 张，共 \(ids.count) 张")
+                .tag(Optional(photoID))
             }
-            .buttonStyle(HomeActionButtonStyle())
-            .disabled(isLoading || store.isWriting)
+        }
+        .tabViewStyle(.page(indexDisplayMode: ids.count > 1 ? .always : .never))
+        .frame(height: 270)
+    }
+
+    private func actions(for point: Footprint) -> some View {
+        let remaining = Footprint.maximumPhotoCount - point.photoIDs.count
+        return HStack(spacing: 10) {
+            if remaining > 0 {
+                PhotosPicker(selection: $selectedPhotos, maxSelectionCount: remaining,
+                             selectionBehavior: .ordered, matching: .images) {
+                    Label(isLoading ? "读取照片…" : "添加照片", systemImage: "photo")
+                }
+                .buttonStyle(HomeActionButtonStyle())
+                .disabled(isLoading || store.isWriting)
+            }
             Button {
                 note = point.note
                 editing = true
@@ -527,33 +565,44 @@ private struct FootprintDetail: View {
     private func finishEditing() {
         noteFocused = false
         editing = false
-        detent = point.map { $0.note.isEmpty && $0.photoID == nil ? .height(220) : .medium } ?? .height(220)
+        detent = point.map { $0.note.isEmpty && $0.photoIDs.isEmpty ? .height(220) : .medium } ?? .height(220)
     }
 
-    private func loadPhoto() async {
-        photo = nil
-        guard let photoID = point?.photoID else { return }
-        do {
-            let data = try await store.readFootprintPhoto(photoID)
-            try Task.checkCancellation()
-            guard point?.photoID == photoID else { return }
-            guard let decoded = UIImage(data: data) else { throw FootprintImageError.unreadable }
-            photo = decoded
-        } catch is CancellationError {
-            return
-        } catch {
-            if point?.photoID == photoID { store.report(error) }
+    private func loadPhotos(_ ids: [UUID]) async {
+        if !ids.contains(where: { $0 == displayedPhotoID }) {
+            displayedPhotoID = ids.first
+        }
+        photos = photos.filter { ids.contains($0.key) }
+        for photoID in ids where photos[photoID] == nil {
+            do {
+                let data = try await store.readFootprintPhoto(photoID)
+                try Task.checkCancellation()
+                guard let image = UIImage(data: data) else { throw FootprintImageError.unreadable }
+                photos[photoID] = image
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled { store.report(error) }
+            }
         }
     }
 
-    private func savePhoto(_ item: PhotosPickerItem) async {
+    private func savePhotos(_ items: [PhotosPickerItem]) async {
         do {
-            guard let data = try await item.loadTransferable(type: Data.self) else {
-                throw FootprintImageError.unreadable
+            var batch: [FootprintPhoto] = []
+            for item in items {
+                guard let data = try await item.loadTransferable(type: Data.self) else {
+                    throw FootprintImageError.unreadable
+                }
+                let jpeg = try await Task.detached(priority: .userInitiated) {
+                    try FootprintPhotoJPEG.make(from: data)
+                }.value
+                batch.append(FootprintPhoto(data: jpeg))
             }
-            let jpeg = try await Task.detached(priority: .userInitiated) { try FootprintPhotoJPEG.make(from: data) }.value
-            let media = FootprintPhoto(data: jpeg)
-            if await store.change(footprintPhoto: media, { try $0.editFootprint(id) { $0.photoID = media.id } }) {
+            if await store.change(footprintPhotos: batch, {
+                try $0.editFootprint(id) { $0.photoIDs.append(contentsOf: batch.map(\.id)) }
+            }) {
+                displayedPhotoID = batch.first?.id
                 detent = .medium
             }
         } catch {
@@ -565,33 +614,114 @@ private struct FootprintDetail: View {
 private struct FootprintColorEditor: View {
     @Environment(SpaceStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var color: Color
-    let id: UUID
 
-    init(id: UUID, color: FootprintColor?) {
-        self.id = id
-        _color = State(initialValue: Color(uiColor: (color ?? .mint).uiColor))
+    let id: UUID
+    let color: FootprintColor?
+
+    private struct Swatch: Identifiable {
+        let name: String
+        let color: FootprintColor
+        var id: String { name }
+
+        init(_ name: String, color: FootprintColor) {
+            self.name = name
+            self.color = color
+        }
+
+        init(_ name: String, rgb: UInt32) {
+            self.init(name, color: FootprintColor(
+                red: UInt8(truncatingIfNeeded: rgb >> 16),
+                green: UInt8(truncatingIfNeeded: rgb >> 8),
+                blue: UInt8(truncatingIfNeeded: rgb)
+            ))
+        }
+    }
+
+    private static let palette: [Swatch] = {
+        let neutrals: [Swatch] = [
+            Swatch("薄荷绿", color: .mint),
+            Swatch("白色", rgb: 0xFFFFFF),
+            Swatch("浅灰", rgb: 0xD1D5DB),
+            Swatch("灰色", rgb: 0x9CA3AF),
+            Swatch("深灰", rgb: 0x6B7280),
+            Swatch("炭灰", rgb: 0x374151),
+            Swatch("黑色", rgb: 0x000000)
+        ]
+        let hues = ["红", "橙", "黄", "绿", "青", "蓝", "紫"]
+        let shades: [(String, [UInt32])] = [
+            ("浅", [0xFECACA, 0xFED7AA, 0xFEF08A, 0xBBF7D0, 0x99F6E4, 0xBFDBFE, 0xE9D5FF]),
+            ("柔", [0xFDA4AF, 0xFDBA74, 0xFDE047, 0x86EFAC, 0x5EEAD4, 0x93C5FD, 0xD8B4FE]),
+            ("亮", [0xFB7185, 0xFB923C, 0xFACC15, 0x4ADE80, 0x22D3EE, 0x60A5FA, 0xC084FC]),
+            ("纯", [0xF43F5E, 0xF97316, 0xEAB308, 0x22C55E, 0x06B6D4, 0x3B82F6, 0xA855F7]),
+            ("深", [0xBE123C, 0xC2410C, 0xA16207, 0x15803D, 0x0E7490, 0x1D4ED8, 0x7E22CE])
+        ]
+        return neutrals + shades.flatMap { shade, values in
+            zip(hues, values).map { hue, rgb in Swatch(shade + hue, rgb: rgb) }
+        }
+    }()
+
+    private var swatches: [Swatch] {
+        guard let color, !Self.palette.contains(where: { $0.color == color }) else { return Self.palette }
+        return Self.palette + [Swatch("当前颜色", color: color)]
     }
 
     var body: some View {
-        Form {
-            ColorPicker("颜色", selection: $color, supportsOpacity: false)
-            Button("恢复默认薄荷绿") { color = Color(uiColor: FootprintColor.mint.uiColor) }
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 6) {
+                ForEach(swatches) { swatch in
+                    colorButton(swatch)
+                }
+            }
+            .padding(16)
         }
+        .background(SpaceStyle.homeSurface)
         .navigationTitle("标记颜色")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            EditActions(canSave: !store.isWriting && FootprintColor(pickerColor: color) != nil) {
-                guard let selected = FootprintColor(pickerColor: color) else { return }
-                Task {
-                    if await store.change({ try $0.editFootprint(id) { $0.color = selected == .mint ? nil : selected } }) {
-                        dismiss()
-                    }
-                }
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { dismiss() }
+                    .disabled(store.isWriting)
             }
         }
         .interactiveDismissDisabled(store.isWriting)
         .modifier(EditFeedback())
+    }
+
+    private func colorButton(_ swatch: Swatch) -> some View {
+        let isSelected = (color ?? .mint) == swatch.color
+        return Button {
+            if isSelected {
+                dismiss()
+            } else {
+                Task {
+                    if await store.change({
+                        try $0.editFootprint(id) { $0.color = swatch.color == .mint ? nil : swatch.color }
+                    }) {
+                        dismiss()
+                    }
+                }
+            }
+        } label: {
+            RoundedRectangle(cornerRadius: 9)
+                .fill(Color(uiColor: swatch.color.uiColor))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9).strokeBorder(.white.opacity(0.22))
+                }
+                .overlay {
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .black.opacity(0.75))
+                            .font(.system(size: 20, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(height: 44)
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isWriting)
+        .accessibilityLabel(swatch.name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

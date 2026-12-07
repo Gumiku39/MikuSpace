@@ -345,10 +345,10 @@ final class SpaceTests: XCTestCase {
         let decoded = try Snapshot.decode(Snapshot(data: data).encoded())
         XCTAssertEqual(decoded.data.footprints, [first, second])
         XCTAssertNil(decoded.data.footprints?.first?.color)
-        XCTAssertEqual(Footprint.markerDiameter(metersPerPoint: 2), 8)
-        XCTAssertGreaterThan(Footprint.markerDiameter(metersPerPoint: 40), 8)
-        XCTAssertLessThan(Footprint.markerDiameter(metersPerPoint: 40), 13)
-        XCTAssertEqual(Footprint.markerDiameter(metersPerPoint: 20_000), 13)
+        XCTAssertEqual(Footprint.markerDiameter(metersPerPoint: 2), 12)
+        XCTAssertGreaterThan(Footprint.markerDiameter(metersPerPoint: 40), 12)
+        XCTAssertLessThan(Footprint.markerDiameter(metersPerPoint: 40), 16)
+        XCTAssertEqual(Footprint.markerDiameter(metersPerPoint: 20_000), 16)
         data.addFootprint(Footprint(latitude: 95, longitude: 120.2))
         XCTAssertThrowsError(try Snapshot(data: data).encoded())
     }
@@ -362,7 +362,7 @@ final class SpaceTests: XCTestCase {
         let point = Footprint(latitude: 35.9, longitude: 120.2, note: "海边", photoID: photo.id)
         var data = SpaceData.fresh()
         data.addFootprint(point)
-        try local.save(data, photo: photo)
+        try local.save(data, photos: [photo])
         XCTAssertNil(try local.load()?.footprintPhotos)
         XCTAssertThrowsError(try SnapshotFile.readBackup(local.dataURL))
         let exported = try Snapshot.decode(local.backup(data: data).encoded())
@@ -378,5 +378,36 @@ final class SpaceTests: XCTestCase {
         XCTAssertEqual(try local.recoveryPoint()?.footprintPhotos?[photo.id], photo.data)
         try local.restore(Snapshot(data: blank), replacing: blank)
         XCTAssertThrowsError(try local.readPhoto(photo.id))
+    }
+
+    func testFootprintAllowsFourPhotosAndRestoresTheirOrder() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let local = SnapshotFile(directory: directory.appendingPathComponent("local"))
+        let other = SnapshotFile(directory: directory.appendingPathComponent("other"))
+        let photos = (1...4).map { FootprintPhoto(data: Data([0xFF, 0xD8, 0xFF, UInt8($0), 0xD9])) }
+        let original = Footprint(latitude: 35.9, longitude: 120.2, note: "海边", photoID: photos[0].id,
+                                 color: FootprintColor(red: 25, green: 150, blue: 200))
+        var data = SpaceData.fresh()
+        data.addFootprint(original)
+        try local.save(data, photos: [photos[0]])
+
+        data = try XCTUnwrap(local.load()).data
+        XCTAssertEqual(data.footprints?.first?.photoIDs, [photos[0].id])
+        try data.editFootprint(original.id) { $0.photoIDs.append(contentsOf: photos.dropFirst().map(\.id)) }
+        var relocated = try XCTUnwrap(data.footprints?.first)
+        relocated.latitude = 36.0
+        relocated.longitude = 120.1
+        try data.moveFootprint(original.id, latitude: 36.0, longitude: 120.1)
+        XCTAssertEqual(data.footprints?.first, relocated)
+        try local.save(data, photos: Array(photos.dropFirst()))
+        let exported = try Snapshot.decode(local.backup(data: data).encoded())
+        let restored = try other.restore(exported, replacing: nil)
+        let restoredIDs = try XCTUnwrap(restored.footprints?.first?.photoIDs)
+        XCTAssertEqual(try restoredIDs.map { try other.readPhoto($0) }, photos.map(\.data))
+
+        try data.editFootprint(original.id) { $0.photoIDs.append(UUID()) }
+        XCTAssertThrowsError(try local.save(data))
+        XCTAssertEqual(try local.load()?.data.footprints?.first?.photoIDs, photos.map(\.id))
     }
 }
