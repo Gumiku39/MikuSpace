@@ -565,33 +565,114 @@ private struct FootprintDetail: View {
 private struct FootprintColorEditor: View {
     @Environment(SpaceStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var color: Color
-    let id: UUID
 
-    init(id: UUID, color: FootprintColor?) {
-        self.id = id
-        _color = State(initialValue: Color(uiColor: (color ?? .mint).uiColor))
+    let id: UUID
+    let color: FootprintColor?
+
+    private struct Swatch: Identifiable {
+        let name: String
+        let color: FootprintColor
+        var id: String { name }
+
+        init(_ name: String, color: FootprintColor) {
+            self.name = name
+            self.color = color
+        }
+
+        init(_ name: String, rgb: UInt32) {
+            self.init(name, color: FootprintColor(
+                red: UInt8(truncatingIfNeeded: rgb >> 16),
+                green: UInt8(truncatingIfNeeded: rgb >> 8),
+                blue: UInt8(truncatingIfNeeded: rgb)
+            ))
+        }
+    }
+
+    private static let palette: [Swatch] = {
+        let neutrals: [Swatch] = [
+            Swatch("薄荷绿", color: .mint),
+            Swatch("白色", rgb: 0xFFFFFF),
+            Swatch("浅灰", rgb: 0xD1D5DB),
+            Swatch("灰色", rgb: 0x9CA3AF),
+            Swatch("深灰", rgb: 0x6B7280),
+            Swatch("炭灰", rgb: 0x374151),
+            Swatch("黑色", rgb: 0x000000)
+        ]
+        let hues = ["红", "橙", "黄", "绿", "青", "蓝", "紫"]
+        let shades: [(String, [UInt32])] = [
+            ("浅", [0xFECACA, 0xFED7AA, 0xFEF08A, 0xBBF7D0, 0x99F6E4, 0xBFDBFE, 0xE9D5FF]),
+            ("柔", [0xFDA4AF, 0xFDBA74, 0xFDE047, 0x86EFAC, 0x5EEAD4, 0x93C5FD, 0xD8B4FE]),
+            ("亮", [0xFB7185, 0xFB923C, 0xFACC15, 0x4ADE80, 0x22D3EE, 0x60A5FA, 0xC084FC]),
+            ("纯", [0xF43F5E, 0xF97316, 0xEAB308, 0x22C55E, 0x06B6D4, 0x3B82F6, 0xA855F7]),
+            ("深", [0xBE123C, 0xC2410C, 0xA16207, 0x15803D, 0x0E7490, 0x1D4ED8, 0x7E22CE])
+        ]
+        return neutrals + shades.flatMap { shade, values in
+            zip(hues, values).map { hue, rgb in Swatch(shade + hue, rgb: rgb) }
+        }
+    }()
+
+    private var swatches: [Swatch] {
+        guard let color, !Self.palette.contains(where: { $0.color == color }) else { return Self.palette }
+        return Self.palette + [Swatch("当前颜色", color: color)]
     }
 
     var body: some View {
-        Form {
-            ColorPicker("颜色", selection: $color, supportsOpacity: false)
-            Button("恢复默认薄荷绿") { color = Color(uiColor: FootprintColor.mint.uiColor) }
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 6) {
+                ForEach(swatches) { swatch in
+                    colorButton(swatch)
+                }
+            }
+            .padding(16)
         }
+        .background(SpaceStyle.homeSurface)
         .navigationTitle("标记颜色")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            EditActions(canSave: !store.isWriting && FootprintColor(pickerColor: color) != nil) {
-                guard let selected = FootprintColor(pickerColor: color) else { return }
-                Task {
-                    if await store.change({ try $0.editFootprint(id) { $0.color = selected == .mint ? nil : selected } }) {
-                        dismiss()
-                    }
-                }
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { dismiss() }
+                    .disabled(store.isWriting)
             }
         }
         .interactiveDismissDisabled(store.isWriting)
         .modifier(EditFeedback())
+    }
+
+    private func colorButton(_ swatch: Swatch) -> some View {
+        let isSelected = (color ?? .mint) == swatch.color
+        return Button {
+            if isSelected {
+                dismiss()
+            } else {
+                Task {
+                    if await store.change({
+                        try $0.editFootprint(id) { $0.color = swatch.color == .mint ? nil : swatch.color }
+                    }) {
+                        dismiss()
+                    }
+                }
+            }
+        } label: {
+            RoundedRectangle(cornerRadius: 9)
+                .fill(Color(uiColor: swatch.color.uiColor))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9).strokeBorder(.white.opacity(0.22))
+                }
+                .overlay {
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .black.opacity(0.75))
+                            .font(.system(size: 20, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(height: 44)
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isWriting)
+        .accessibilityLabel(swatch.name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
