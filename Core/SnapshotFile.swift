@@ -29,19 +29,17 @@ struct SnapshotFile: Sendable {
         return Snapshot(data: data, savedAt: savedAt, footprintPhotos: photos.isEmpty ? nil : photos)
     }
 
-    func save(_ data: SpaceData, photo: FootprintPhoto? = nil) throws {
+    func save(_ data: SpaceData, photos: [FootprintPhoto] = []) throws {
         let bytes = try Snapshot(data: data).encoded()
-        if let photo {
-            guard data.footprintPhotoIDs.contains(photo.id), FootprintPhoto.isValid(photo.data) else {
+        if !photos.isEmpty {
+            let ids = Set(photos.map(\.id))
+            guard ids.count == photos.count, ids.isSubset(of: data.footprintPhotoIDs),
+                  photos.allSatisfy({ FootprintPhoto.isValid($0.data) }) else {
                 throw SpaceError.invalidRecords
             }
-            try writePhoto(photo)
         }
-        do {
+        try withStagedPhotos(photos) {
             try write(bytes, to: dataURL)
-        } catch {
-            if let photo { try? FileManager.default.removeItem(at: photoURL(photo.id)) }
-            throw error
         }
     }
 
@@ -54,21 +52,13 @@ struct SnapshotFile: Sendable {
         let replacements = originals.mapValues { FootprintPhoto(data: $0) }
         if var points = restored.footprints {
             for index in points.indices {
-                points[index].photoID = points[index].photoID.flatMap { replacements[$0]?.id }
+                points[index].photoIDs = points[index].photoIDs.compactMap { replacements[$0]?.id }
             }
             restored.footprints = points
         }
         let bytes = try Snapshot(data: restored).encoded()
-        var staged: [UUID] = []
-        do {
-            for photo in replacements.values {
-                try writePhoto(photo)
-                staged.append(photo.id)
-            }
+        try withStagedPhotos(Array(replacements.values)) {
             try replace(with: bytes, current: current)
-        } catch {
-            for id in staged { try? FileManager.default.removeItem(at: photoURL(id)) }
-            throw error
         }
         pruneFootprintPhotos(keeping: restored)
         return restored
@@ -103,6 +93,20 @@ struct SnapshotFile: Sendable {
     private var photoDirectory: URL { directory.appendingPathComponent("FootprintPhotos", isDirectory: true) }
 
     private func photoURL(_ id: UUID) -> URL { photoDirectory.appendingPathComponent(id.uuidString + ".jpg") }
+
+    private func withStagedPhotos(_ photos: [FootprintPhoto], commit: () throws -> Void) throws {
+        var staged: [UUID] = []
+        do {
+            for photo in photos {
+                try writePhoto(photo)
+                staged.append(photo.id)
+            }
+            try commit()
+        } catch {
+            for id in staged { try? FileManager.default.removeItem(at: photoURL(id)) }
+            throw error
+        }
+    }
 
     private func writePhoto(_ photo: FootprintPhoto) throws {
         try FileManager.default.createDirectory(at: photoDirectory, withIntermediateDirectories: true)
