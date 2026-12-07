@@ -71,6 +71,34 @@ final class FootprintViewport {
     }
 }
 
+final class FootprintTouchView: UIView {
+    var containsMarker: ((CGPoint) -> Bool)?
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event) && containsMarker?(point) == true
+    }
+}
+
+final class FootprintMapCanvas: UIView {
+    let map = MKMapView()
+    let markerTouches = FootprintTouchView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(map)
+        addSubview(markerTouches)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        map.frame = bounds
+        markerTouches.frame = bounds
+    }
+}
+
 struct FootprintMap: UIViewRepresentable {
     let points: [Footprint]
     let viewport: FootprintViewport
@@ -84,8 +112,9 @@ struct FootprintMap: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIView(context: Context) -> MKMapView {
-        let map = MKMapView()
+    func makeUIView(context: Context) -> FootprintMapCanvas {
+        let canvas = FootprintMapCanvas(frame: .zero)
+        let map = canvas.map
         let style = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .default)
         style.pointOfInterestFilter = .includingAll
         map.preferredConfiguration = style
@@ -99,12 +128,13 @@ struct FootprintMap: UIViewRepresentable {
             map.setVisibleMapRect(.world, animated: false)
         }
         map.delegate = context.coordinator
-        context.coordinator.installMarkerGestures(on: map)
+        context.coordinator.installMarkerGestures(on: canvas)
         viewport.map = map
-        return map
+        return canvas
     }
 
-    func updateUIView(_ map: MKMapView, context: Context) {
+    func updateUIView(_ canvas: FootprintMapCanvas, context: Context) {
+        let map = canvas.map
         let coordinator = context.coordinator
         coordinator.select = select
         coordinator.move = move
@@ -154,6 +184,7 @@ struct FootprintMap: UIViewRepresentable {
         private var holdStart = CGPoint.zero
         private lazy var markerTap = UITapGestureRecognizer(target: self, action: #selector(didTapMarker(_:)))
         private lazy var markerHold = UILongPressGestureRecognizer(target: self, action: #selector(didHoldMarker(_:)))
+        private lazy var markerPan = UIPanGestureRecognizer(target: self, action: #selector(didPanFromMarker(_:)))
 
         private struct Drag {
             let point: FootprintAnnotation
@@ -166,15 +197,23 @@ struct FootprintMap: UIViewRepresentable {
         private var canSelectMarker: Bool { allowsSelection && drag == nil && !savingMove }
         private var canBeginMove: Bool { allowsMoving && drag == nil && !savingMove }
 
-        func installMarkerGestures(on map: MKMapView) {
-            self.map = map
+        func installMarkerGestures(on canvas: FootprintMapCanvas) {
+            map = canvas.map
+            let touches = canvas.markerTouches
+            touches.containsMarker = { [weak self] position in
+                guard let self, let map, canSelectMarker else { return false }
+                return marker(at: position, on: map) != nil
+            }
             markerTap.delegate = self
             markerHold.delegate = self
             markerHold.minimumPressDuration = 0.45
             markerHold.numberOfTouchesRequired = 1
+            markerPan.maximumNumberOfTouches = 1
             markerTap.require(toFail: markerHold)
-            map.addGestureRecognizer(markerTap)
-            map.addGestureRecognizer(markerHold)
+            markerPan.require(toFail: markerHold)
+            touches.addGestureRecognizer(markerTap)
+            touches.addGestureRecognizer(markerHold)
+            touches.addGestureRecognizer(markerPan)
         }
 
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -189,24 +228,7 @@ struct FootprintMap: UIViewRepresentable {
             return canSelectMarker && target != nil
         }
 
-        func gestureRecognizer(_ gesture: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            // A map pan can begin as soon as the finger moves enough to fail a marker hold.
-            gesture === markerHold && (other is UIPanGestureRecognizer || other is UILongPressGestureRecognizer)
-        }
-
-        func gestureRecognizer(_ gesture: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            gesture === markerTap && other !== markerHold && other is UITapGestureRecognizer
-        }
-
         private func marker(at touch: CGPoint, on map: MKMapView) -> FootprintMarker? {
-            var hit = map.hitTest(touch, with: nil)
-            while let view = hit, view !== map {
-                if let marker = view as? FootprintMarker { return marker }
-                hit = view.superview
-            }
-
             var nearest: FootprintMarker?
             var distance: CGFloat = 22
             for case let point as FootprintAnnotation in map.annotations(in: map.visibleMapRect) {
@@ -296,6 +318,16 @@ struct FootprintMap: UIViewRepresentable {
             marker.accessibilityLabel = "足迹，" + point.savedAt.formatted(date: .abbreviated, time: .shortened)
             marker.accessibilityIdentifier = "footprint-marker"
             return marker
+        }
+
+        @objc private func didPanFromMarker(_ gesture: UIPanGestureRecognizer) {
+            guard let map, drag == nil,
+                  gesture.state == .began || gesture.state == .changed || gesture.state == .ended else { return }
+            let translation = gesture.translation(in: map)
+            let center = CGPoint(x: map.bounds.midX - translation.x, y: map.bounds.midY - translation.y)
+            let coordinate = map.convert(center, toCoordinateFrom: map)
+            if CLLocationCoordinate2DIsValid(coordinate) { map.setCenter(coordinate, animated: false) }
+            gesture.setTranslation(.zero, in: map)
         }
 
         @objc private func didTapMarker(_ gesture: UITapGestureRecognizer) {
