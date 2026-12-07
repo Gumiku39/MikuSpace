@@ -15,6 +15,7 @@ struct FootprintMapScreen: View {
     @State private var locationRequest: UUID?
     @State private var focusedID: UUID?
     @State private var undoID: UUID?
+    @State private var moveConfirmation: UUID?
     @State private var selection: Footprint?
     @State private var locationError: FootprintLocationError?
 
@@ -33,6 +34,16 @@ struct FootprintMapScreen: View {
             .overlay(alignment: .bottom) {
                 if isPicking {
                     pickerActions
+                } else if moveConfirmation != nil {
+                    Label("位置已更新", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(SpaceStyle.homeAccent)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 28)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
                 } else if let undoID {
                     HStack(spacing: 8) {
                         Label("位置已保存", systemImage: "checkmark.circle.fill")
@@ -54,9 +65,15 @@ struct FootprintMapScreen: View {
         .background(.black)
         .preferredColorScheme(.dark)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: undoID)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: moveConfirmation)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isPicking)
         .task(id: locationRequest) {
             if let locationRequest { await centerOnCurrentPosition(for: locationRequest) }
+        }
+        .task(id: moveConfirmation) {
+            guard let moveConfirmation else { return }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            if self.moveConfirmation == moveConfirmation { self.moveConfirmation = nil }
         }
         .task(id: undoID) {
             guard let undoID else { return }
@@ -239,7 +256,10 @@ struct FootprintMapScreen: View {
         let saved = await store.change {
             try $0.moveFootprint(id, latitude: coordinate.latitude, longitude: coordinate.longitude)
         }
-        if saved { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        if saved {
+            moveConfirmation = UUID()
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
         return saved
     }
 
