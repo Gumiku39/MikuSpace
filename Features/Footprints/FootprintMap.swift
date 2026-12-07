@@ -8,14 +8,14 @@ extension Footprint {
 }
 
 extension FootprintColor {
-    var uiColor: UIColor { uiColor(brighteningBy: 0) }
+    var uiColor: UIColor { uiColor(brightnessMultiplier: 1) }
 
-    func uiColor(brighteningBy amount: CGFloat) -> UIColor {
-        func component(_ value: UInt8) -> CGFloat {
-            let base = CGFloat(value) / 255
-            return base + (1 - base) * amount
-        }
-        return UIColor(red: component(red), green: component(green), blue: component(blue), alpha: 1)
+    func uiColor(brightnessMultiplier: CGFloat) -> UIColor {
+        let brightest = CGFloat(max(red, green, blue))
+        // Cap the shared gain at the first channel's limit to preserve the RGB ratios.
+        let gain = min(brightnessMultiplier, 255 / max(1, brightest)) / 255
+        return UIColor(red: CGFloat(red) * gain, green: CGFloat(green) * gain,
+                       blue: CGFloat(blue) * gain, alpha: 1)
     }
 
     init?(pickerColor: Color) {
@@ -313,8 +313,10 @@ private final class FootprintMarker: MKAnnotationView {
         guard breathes, window != nil, let point = annotation as? FootprintAnnotation,
               let tint = dot.backgroundColor else { return }
 
-        let peak = point.color.uiColor(brighteningBy: 0.35).cgColor
-        dot.layer.shadowColor = peak
+        let color = point.color
+        let peak = color.uiColor(brightnessMultiplier: 1.4).cgColor
+        let hasDarkFill = max(color.red, color.green, color.blue) < 32
+        dot.layer.shadowColor = hasDarkFill ? dot.layer.borderColor : peak
 
         let brightening = CABasicAnimation(keyPath: "backgroundColor")
         brightening.fromValue = tint.cgColor
