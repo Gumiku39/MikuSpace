@@ -7,11 +7,11 @@ struct SubscriptionList: View {
 
     private enum Route: Identifiable {
         case edit(Subscription?)
-        case charge(Subscription, Date)
+        case renew(Subscription, Date)
         var id: String {
             switch self {
             case .edit(let value): "edit." + (value?.id.uuidString ?? "new")
-            case .charge(let value, _): "charge." + value.id.uuidString
+            case .renew(let value, _): "renew." + value.id.uuidString
             }
         }
     }
@@ -50,7 +50,7 @@ struct SubscriptionList: View {
             NavigationStack {
                 switch destination {
                 case .edit(let subscription): SubscriptionEditor(subscription: subscription)
-                case .charge(let subscription, let due): SubscriptionChargeEditor(subscription: subscription, due: due)
+                case .renew(let subscription, let due): SubscriptionRenewalEditor(subscription: subscription, due: due)
                 }
             }
         }
@@ -77,7 +77,7 @@ struct SubscriptionList: View {
             }
             .buttonStyle(.plain)
             if let due = item.unrecordedRenewal(on: now) {
-                Button("记录扣费", systemImage: "checkmark.circle") { route = .charge(item, due) }
+                Button("确认续费", systemImage: "checkmark.circle") { route = .renew(item, due) }
                     .font(.subheadline)
                     .buttonStyle(.borderless)
             }
@@ -166,38 +166,25 @@ private struct SubscriptionEditor: View {
     }
 }
 
-private struct SubscriptionChargeEditor: View {
+private struct SubscriptionRenewalEditor: View {
     @Environment(SpaceStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var amount: String
-    @State private var paidOn: Date
     let subscription: Subscription
     let due: Date
-
-    init(subscription: Subscription, due: Date) {
-        self.subscription = subscription
-        self.due = due
-        _amount = State(initialValue: Money.input(subscription.cents))
-        _paidOn = State(initialValue: due)
-    }
 
     var body: some View {
         Form {
             LabeledContent("订阅", value: subscription.name)
             LabeledContent("本期续费日", value: due.formatted(date: .abbreviated, time: .omitted))
-            TextField("实际扣费（元）", text: $amount)
-                .keyboardType(.decimalPad)
-            DatePicker("实际扣费日", selection: $paidOn, in: ...Date.now, displayedComponents: .date)
         }
-        .navigationTitle("记录扣费")
+        .navigationTitle("确认续费")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            EditActions(canSave: Money.parse(amount) != nil && !store.isWriting) {
-                guard let cents = Money.parse(amount) else { return }
+            EditActions(canSave: !store.isWriting) {
                 Task {
-                    if await store.change({
-                        try $0.recordRenewal(for: subscription.id, due: due, paidOn: paidOn, cents: cents)
-                    }) { dismiss() }
+                    if await store.change({ try $0.recordRenewal(for: subscription.id, due: due) }) {
+                        dismiss()
+                    }
                 }
             }
         }

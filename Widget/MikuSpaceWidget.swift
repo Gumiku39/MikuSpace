@@ -10,8 +10,7 @@ private struct DashboardProvider: TimelineProvider {
     func placeholder(in context: Context) -> DashboardEntry {
         let date = Date.now
         let demo = WidgetDashboard(day: date, taskCount: 2,
-                                   deadline: .init(title: "提交实验报告", date: date, destination: .tasks),
-                                   budgetBalance: 3_250)
+                                   deadline: .init(title: "提交实验报告", date: date, destination: .tasks))
         return DashboardEntry(date: date, summary: demo)
     }
 
@@ -45,7 +44,7 @@ struct MikuSpaceTodayWidget: Widget {
             DashboardView(summary: entry.summary)
         }
         .configurationDisplayName("Miku Space · 今天")
-        .description("看看还有哪些待办、最近的截止事项和今天的预算。")
+        .description("看看还有哪些待办和最近的截止事项。")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
@@ -62,23 +61,18 @@ private struct DashboardView: View {
                 .foregroundStyle(accent)
             if let summary {
                 if family == .systemMedium {
-                    HStack(alignment: .top, spacing: 16) {
-                        Link(destination: DashboardDestination.tasks.url) { taskCount(summary) }
-                        Spacer(minLength: 0)
-                        Link(destination: DashboardDestination.spending.url) { budget(summary) }
-                    }
+                    Link(destination: DashboardDestination.tasks.url) { taskCount(summary) }
                     Link(destination: summary.deadline?.destination.url ?? DashboardDestination.countdowns.url) {
                         deadline(summary)
                     }
                 } else {
                     taskCount(summary)
                     deadline(summary)
-                    budget(summary)
                 }
             } else {
                 Spacer(minLength: 0)
                 Text("打开 Miku Space").font(.subheadline.weight(.medium))
-                Text("读取待办、截止事项和预算").font(.caption2).foregroundStyle(.secondary)
+                Text("读取待办和截止事项").font(.caption2).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
         }
@@ -106,20 +100,4 @@ private struct DashboardView: View {
         }
     }
 
-    private func budget(_ summary: WidgetDashboard) -> some View {
-        Group {
-            if let balance = summary.budgetBalance {
-                let amount = (Decimal(abs(balance)) / 100)
-                    .formatted(.currency(code: "CNY").locale(Locale(identifier: "zh_CN")))
-                Text(balance < 0 ? "今日超支 \(amount)" : "今天可花 \(amount)")
-                    .foregroundStyle(balance < 0 ? .orange : accent)
-                    .privacySensitive()
-            } else {
-                Text("设置预算").foregroundStyle(.secondary)
-            }
-        }
-        .font(.caption2)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-    }
 }

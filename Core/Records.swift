@@ -19,49 +19,8 @@ struct Countdown: Codable, Equatable, Identifiable, Sendable {
     var reminderAt: Date? = nil
 }
 
-enum TransactionKind: String, Codable, CaseIterable, Identifiable, Sendable {
-    case expense, income
-
-    var id: Self { self }
-    var title: String { self == .expense ? "支出" : "收入" }
-}
-
-enum PaymentChannel: String, Codable, CaseIterable, Identifiable, Sendable {
-    case wechat, alipay, card, cash, other
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .wechat: "微信"
-        case .alipay: "支付宝"
-        case .card: "银行卡"
-        case .cash: "现金"
-        case .other: "其他"
-        }
-    }
-}
-
-struct SpendingCategory: Codable, Equatable, Identifiable, Sendable {
-    var id = UUID()
-    var name: String
-    var kind: TransactionKind
-}
-
-struct LedgerEntry: Codable, Equatable, Identifiable, Sendable {
-    var id = UUID()
-    var kind = TransactionKind.expense
-    var cents: Int64 = 0
-    var categoryID: UUID? = nil
-    var channel = PaymentChannel.wechat
-    var date = Date()
-    var note = ""
-    var receiptKey: String? = nil
-    var sourceMerchant: String? = nil
-}
-
 enum HomeModule: String, Codable, Identifiable, CaseIterable, Sendable {
-    case todos, countdowns, spending
+    case todos, countdowns, footprints
 
     var id: Self { self }
 
@@ -69,7 +28,7 @@ enum HomeModule: String, Codable, Identifiable, CaseIterable, Sendable {
         switch self {
         case .todos: "今日待办"
         case .countdowns: "重要倒计时"
-        case .spending: "本月消费"
+        case .footprints: "足迹地图"
         }
     }
 }
@@ -78,6 +37,28 @@ struct HomeLayout: Codable, Equatable, Sendable {
     var order = HomeModule.allCases
     var hidden: Set<HomeModule> = []
 
+    private enum CodingKeys: String, CodingKey { case order, hidden }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let storedOrder = try values.decode([String].self, forKey: .order)
+        let storedHidden = try values.decode(Set<String>.self, forKey: .hidden)
+
+        func module(_ raw: String, key: CodingKeys) throws -> HomeModule {
+            guard let result = HomeModule(rawValue: raw) else {
+                throw DecodingError.dataCorruptedError(forKey: key, in: values,
+                                                       debugDescription: "Unknown home module: \(raw)")
+            }
+            return result
+        }
+
+        order = try storedOrder.map { try module($0 == "spending" ? "footprints" : $0, key: .order) }
+        // The new map starts visible even if the old spending card was hidden.
+        hidden = try Set(storedHidden.subtracting(["spending"]).map { try module($0, key: .hidden) })
+    }
+
     var visible: [HomeModule] { order.filter { !hidden.contains($0) } }
 }
 
@@ -85,22 +66,9 @@ struct SpaceData: Codable, Equatable, Sendable {
     var homeLayout: HomeLayout? = nil
     var todos: [Todo] = []
     var countdowns: [Countdown] = []
-    var transactions: [LedgerEntry] = []
-    var categories: [SpendingCategory] = []
-    var monthlyBudgetCents: Int64? = nil
-    var merchantCategories: [String: MerchantCategoryPreference]? = nil
     var subscriptions: [Subscription]? = nil
     var footprints: [Footprint]? = nil
 
-    static func fresh() -> Self {
-        var data = Self()
-        data.categories =
-            ["餐饮", "交通", "网购", "学习", "娱乐", "生活", "订阅", "其他"]
-            .map { SpendingCategory(name: $0, kind: .expense) }
-            + ["生活费", "兼职", "其他"]
-            .map { SpendingCategory(name: $0, kind: .income) }
-        return data
-    }
 }
 
 extension Array where Element: Identifiable {

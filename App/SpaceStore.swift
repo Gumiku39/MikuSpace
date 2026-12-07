@@ -29,7 +29,7 @@ private actor SpacePersistence {
 @MainActor
 @Observable
 final class SpaceStore {
-    private(set) var data = SpaceData.fresh()
+    private(set) var data = SpaceData()
     private(set) var hasLoaded = false
     private(set) var loadFailed = false
     private(set) var isWriting = false
@@ -71,7 +71,6 @@ final class SpaceStore {
             let remindersChanged = candidate.todos != data.todos || candidate.countdowns != data.countdowns
                 || candidate.subscriptions != data.subscriptions
             let widgetChanged = candidate.todos != data.todos || candidate.countdowns != data.countdowns
-                || candidate.transactions != data.transactions || candidate.monthlyBudgetCents != data.monthlyBudgetCents
             data = candidate
             if remindersChanged { notifications.update(from: candidate) }
             if widgetChanged { await refreshWidget() }

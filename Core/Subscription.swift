@@ -84,17 +84,12 @@ extension SpaceData {
     }
 
     mutating func recordRenewal(
-        for id: UUID, due: Date, paidOn: Date, cents: Int64,
+        for id: UUID, due: Date,
         now: Date = .now, calendar: Calendar = .current
     ) throws {
         guard let subscription = subscriptions?.first(where: { $0.id == id }),
               let expected = subscription.unrecordedRenewal(on: now, calendar: calendar),
               expected == due else { throw SpaceError.renewalAlreadyRecorded }
-        guard paidOn <= now, (1...Money.maximumCents).contains(cents) else { throw SpaceError.invalidRecords }
-        let category = categories.first { $0.kind == .expense && $0.name == "订阅" }
-        transactions.append(LedgerEntry(
-            cents: cents, categoryID: category?.id, channel: .other, date: paidOn, note: subscription.name
-        ))
         var updated = subscription
         updated.lastRecordedRenewal = due
         saveSubscription(updated)
