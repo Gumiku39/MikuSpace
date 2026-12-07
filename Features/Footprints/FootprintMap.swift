@@ -17,21 +17,6 @@ extension FootprintColor {
         return UIColor(red: CGFloat(red) * gain, green: CGFloat(green) * gain,
                        blue: CGFloat(blue) * gain, alpha: 1)
     }
-
-    init?(pickerColor: Color) {
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        var alpha: CGFloat = 0
-        guard UIColor(pickerColor).getRed(&red, green: &green, blue: &blue, alpha: &alpha),
-              red.isFinite, green.isFinite, blue.isFinite else { return nil }
-
-        func component(_ value: CGFloat) -> UInt8 {
-            UInt8((min(1, max(0, value)) * 255).rounded())
-        }
-
-        self.init(red: component(red), green: component(green), blue: component(blue))
-    }
 }
 
 @MainActor
