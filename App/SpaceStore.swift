@@ -12,8 +12,8 @@ private actor SpacePersistence {
     func load() throws -> Snapshot? { try file.load() }
     func recoveryPoint() throws -> Snapshot? { try file.recoveryPoint() }
     func publishWidget(from data: SpaceData) { SpaceWidgetBridge.publish(data) }
-    func save(_ data: SpaceData, photo: FootprintPhoto?, removesPhoto: Bool) throws {
-        try file.save(data, photo: photo)
+    func save(_ data: SpaceData, photos: [FootprintPhoto], removesPhoto: Bool) throws {
+        try file.save(data, photos: photos)
         if removesPhoto { file.pruneFootprintPhotos(keeping: data) }
     }
 
@@ -58,7 +58,7 @@ final class SpaceStore {
     }
 
     @discardableResult
-    func change(footprintPhoto: FootprintPhoto? = nil, _ mutation: (inout SpaceData) throws -> Void) async -> Bool {
+    func change(footprintPhotos: [FootprintPhoto] = [], _ mutation: (inout SpaceData) throws -> Void) async -> Bool {
         guard hasLoaded, !loadFailed, !isWriting else { return false }
         isWriting = true
         defer { isWriting = false }
@@ -67,7 +67,7 @@ final class SpaceStore {
             try mutation(&candidate)
             let removesPhoto = candidate.footprints != data.footprints
                 && !data.footprintPhotoIDs.isSubset(of: candidate.footprintPhotoIDs)
-            try await persistence.save(candidate, photo: footprintPhoto, removesPhoto: removesPhoto)
+            try await persistence.save(candidate, photos: footprintPhotos, removesPhoto: removesPhoto)
             let remindersChanged = candidate.todos != data.todos || candidate.countdowns != data.countdowns
                 || candidate.subscriptions != data.subscriptions
             let widgetChanged = candidate.todos != data.todos || candidate.countdowns != data.countdowns
