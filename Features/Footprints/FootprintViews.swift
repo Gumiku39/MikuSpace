@@ -22,7 +22,8 @@ struct FootprintMapScreen: View {
         VStack(spacing: 0) {
             header
             FootprintMap(points: store.data.footprints ?? [], viewport: viewport, isPicking: isPicking,
-                         focusedID: focusedID, selectedID: selection?.id, reduceMotion: reduceMotion) { id in
+                         focusedID: focusedID, selectedID: selection?.id, reduceMotion: reduceMotion,
+                         canMove: !store.isWriting && selection == nil, move: moveFootprint) { id in
                 selection = store.data.footprints?.first { $0.id == id }
             }
             .overlay {
@@ -232,6 +233,14 @@ struct FootprintMapScreen: View {
             focusedID = point.id
             undoID = point.id
         }
+    }
+
+    private func moveFootprint(_ id: UUID, to coordinate: CLLocationCoordinate2D) async -> Bool {
+        let saved = await store.change {
+            try $0.moveFootprint(id, latitude: coordinate.latitude, longitude: coordinate.longitude)
+        }
+        if saved { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        return saved
     }
 
     private func undo(_ id: UUID) async {
