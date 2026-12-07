@@ -115,6 +115,7 @@ struct FootprintMap: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.select = select
         coordinator.allowsSelection = !isPicking
+        coordinator.setMarkerBreathing(!isPicking && !reduceMotion, on: map)
         if coordinator.points != points {
             coordinator.updatePoints(points, on: map)
         }
@@ -151,6 +152,15 @@ struct FootprintMap: UIViewRepresentable {
         var focusedID: UUID?
         var highlightID: UUID?
         private var diameter = 8.0
+        private var markersBreathe = false
+
+        func setMarkerBreathing(_ enabled: Bool, on map: MKMapView) {
+            guard enabled != markersBreathe else { return }
+            markersBreathe = enabled
+            for annotation in annotations.values {
+                (map.view(for: annotation) as? FootprintMarker)?.setBreathing(enabled)
+            }
+        }
 
         func updatePoints(_ points: [Footprint], on map: MKMapView) {
             self.points = points
@@ -200,6 +210,7 @@ struct FootprintMap: UIViewRepresentable {
             guard let marker = marker as? FootprintMarker else { return nil }
             marker.setDiameter(diameter)
             marker.setColor(point.color)
+            marker.setBreathing(markersBreathe)
             marker.accessibilityLabel = "足迹，" + point.savedAt.formatted(date: .abbreviated, time: .shortened)
             marker.accessibilityIdentifier = "footprint-marker"
             return marker
@@ -208,6 +219,7 @@ struct FootprintMap: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             guard let point = view.annotation as? FootprintAnnotation else { return }
             if allowsSelection {
+                if markersBreathe { (view as? FootprintMarker)?.flash() }
                 select?(point.id)
             } else {
                 mapView.deselectAnnotation(point, animated: false)
@@ -243,9 +255,12 @@ final class FootprintAnnotation: NSObject, MKAnnotation {
 
 private final class FootprintMarker: MKAnnotationView {
     static let reuseID = "FootprintMarker"
+    private static let breathingKey = "footprint-breathing"
+    private static let breathingPeriod: CFTimeInterval = 3
     private let dot = UIView()
     private let ring = UIView()
     private var diameter: CGFloat = 8
+    private var breathes = false
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -270,8 +285,41 @@ private final class FootprintMarker: MKAnnotationView {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        setBreathing(false)
         dot.layer.removeAnimation(forKey: "footprint-pulse")
         ring.isHidden = true
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateBreathing()
+    }
+
+    func setBreathing(_ enabled: Bool) {
+        guard breathes != enabled else { return }
+        breathes = enabled
+        updateBreathing()
+    }
+
+    private func updateBreathing() {
+        dot.layer.removeAnimation(forKey: Self.breathingKey)
+        guard breathes, window != nil, let point = annotation as? FootprintAnnotation,
+              let tint = dot.backgroundColor else { return }
+
+        let animation = CABasicAnimation(keyPath: "backgroundColor")
+        animation.fromValue = tint.withAlphaComponent(0.65).cgColor
+        animation.toValue = tint.cgColor
+        animation.duration = Self.breathingPeriod / 2
+        animation.autoreverses = true
+        animation.repeatCount = .infinity
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+
+        let now = CACurrentMediaTime()
+        let offset = Double(point.id.uuid.0) / 256 * Self.breathingPeriod
+        // Keep each footprint's phase when MapKit reuses its annotation view.
+        let elapsed = (now + offset).truncatingRemainder(dividingBy: Self.breathingPeriod)
+        animation.beginTime = dot.layer.convertTime(now, from: nil) - elapsed
+        dot.layer.add(animation, forKey: Self.breathingKey)
     }
 
     func setColor(_ color: FootprintColor) {
@@ -280,6 +328,7 @@ private final class FootprintMarker: MKAnnotationView {
         ring.layer.borderColor = tint.cgColor
         let brightness = (0.2126 * Double(color.red) + 0.7152 * Double(color.green) + 0.0722 * Double(color.blue)) / 255
         dot.layer.borderColor = (brightness < 0.35 ? UIColor.white : UIColor.black).withAlphaComponent(0.55).cgColor
+        updateBreathing()
     }
 
     func setDiameter(_ value: Double) {
