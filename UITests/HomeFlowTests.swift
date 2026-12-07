@@ -67,11 +67,27 @@ final class HomeFlowTests: XCTestCase {
         let add = app.buttons["footprint-add"]
         XCTAssertTrue(add.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["足迹地图"].exists)
+        let search = app.buttons["footprint-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        let query = app.textFields["footprint-search-query"]
+        XCTAssertTrue(query.waitForExistence(timeout: 8))
+        let submit = app.buttons["footprint-search-submit"]
+        XCTAssertFalse(submit.isEnabled)
+        query.tap()
+        query.typeText("Qingdao")
+        XCTAssertTrue(submit.isEnabled)
+        app.navigationBars["搜索地址"].buttons["取消"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
 
         add.tap()
         let save = app.buttons["footprint-save-pick"]
         XCTAssertTrue(save.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["footprint-locate"].exists)
+        search.tap()
+        XCTAssertTrue(query.waitForExistence(timeout: 8))
+        app.navigationBars["搜索地址"].buttons["取消"].tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
         app.buttons["footprint-cancel-pick"].tap()
         XCTAssertTrue(add.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["位置已保存"].exists)
