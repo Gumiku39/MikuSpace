@@ -63,7 +63,7 @@ final class HomeFlowTests: XCTestCase {
 
         let entry = app.buttons["home-footprints"]
         XCTAssertTrue(entry.waitForExistence(timeout: 8))
-        XCTAssertGreaterThan(entry.frame.height, 150)
+        XCTAssertGreaterThan(entry.frame.height, 200)
         entry.tap()
         let add = app.buttons["footprint-add"]
         XCTAssertTrue(add.waitForExistence(timeout: 8))
@@ -124,5 +124,11 @@ final class HomeFlowTests: XCTestCase {
 
         markerCenter().tap()
         XCTAssertTrue(detail.waitForExistence(timeout: 8))
+        let colors = app.buttons["标记颜色"]
+        XCTAssertTrue(colors.waitForExistence(timeout: 5))
+        colors.tap()
+        XCTAssertTrue(app.navigationBars["标记颜色"].waitForExistence(timeout: 5))
+        app.navigationBars["标记颜色"].buttons["取消"].tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
     }
 }

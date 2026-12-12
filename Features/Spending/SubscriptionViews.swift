@@ -26,8 +26,13 @@ struct SubscriptionList: View {
                     ContentUnavailableView("还没有订阅", systemImage: "repeat",
                                            description: Text("添加一个订阅，设置续费日和提醒。"))
                 }
-                ForEach(items) { item in
-                    row(for: item, now: time.date)
+                if !items.isEmpty {
+                    Section("即将续费") {
+                        ForEach(items) { item in
+                            row(for: item, now: time.date)
+                        }
+                    }
+                    .listRowBackground(SpaceStyle.homeSurface)
                 }
                 if !items.isEmpty && !allowsAlerts {
                     Section {
@@ -38,8 +43,9 @@ struct SubscriptionList: View {
                 }
             }
         }
+        .spaceList()
         .navigationTitle("订阅续费")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("添加订阅", systemImage: "plus") { route = .edit(nil) }
@@ -63,7 +69,10 @@ struct SubscriptionList: View {
             Button {
                 route = .edit(item)
             } label: {
-                HStack {
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(SpaceStyle.accent)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.name).font(.headline)
                         Text("下次 \(item.upcoming(on: now).formatted(date: .abbreviated, time: .omitted)) · \(item.cycle.title)")
@@ -136,6 +145,7 @@ private struct SubscriptionEditor: View {
                     .disabled(store.isWriting)
             }
         }
+        .spaceList()
         .navigationTitle(original == nil ? "添加订阅" : "编辑订阅")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -177,6 +187,7 @@ private struct SubscriptionRenewalEditor: View {
             LabeledContent("订阅", value: subscription.name)
             LabeledContent("本期续费日", value: due.formatted(date: .abbreviated, time: .omitted))
         }
+        .spaceList()
         .navigationTitle("确认续费")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -20,8 +20,7 @@ struct FootprintMapScreen: View {
     @State private var locationError: FootprintLocationError?
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
+        ZStack(alignment: .top) {
             FootprintMap(points: store.data.footprints ?? [], viewport: viewport, isPicking: isPicking,
                          focusedID: focusedID, selectedID: selection?.id, reduceMotion: reduceMotion,
                          canMove: !store.isWriting && selection == nil, move: moveFootprint) { id in
@@ -30,7 +29,25 @@ struct FootprintMapScreen: View {
             .overlay {
                 if isPicking { crosshair }
             }
-            .ignoresSafeArea(edges: .bottom)
+            .ignoresSafeArea()
+            .overlay(alignment: .bottomTrailing) {
+                VStack(alignment: .trailing, spacing: 12) {
+                    if !isPicking {
+                        Button {
+                            locationRequest = UUID()
+                        } label: {
+                            Image(systemName: "location.fill")
+                                .frame(width: 46, height: 46)
+                                .background(.regularMaterial, in: Circle())
+                        }
+                        .accessibilityLabel("定位到我")
+                        .disabled(locationRequest != nil || store.isWriting)
+                    }
+                    locationAction
+                }
+                .padding(.trailing, 16)
+                .padding(.bottom, isPicking ? 150 : 36)
+            }
             .overlay(alignment: .bottom) {
                 if isPicking {
                     pickerActions
@@ -41,7 +58,7 @@ struct FootprintMapScreen: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(.regularMaterial, in: Capsule())
-                        .padding(.bottom, 28)
+                        .padding(.bottom, 158)
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 } else if let undoID {
@@ -57,10 +74,11 @@ struct FootprintMapScreen: View {
                     .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 12)
                     .background(.regularMaterial, in: Capsule())
-                    .padding(.bottom, 28)
+                    .padding(.bottom, 158)
                     .transition(.opacity)
                 }
             }
+            header
         }
         .background(.black)
         .preferredColorScheme(.dark)
@@ -115,38 +133,37 @@ struct FootprintMapScreen: View {
     }
 
     private var header: some View {
-        HomeSectionHeader(title: isPicking ? "选择位置" : "足迹地图") {
-            HStack(spacing: 8) {
-                Button {
-                    locationRequest = nil
-                    isSearching = true
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                }
-                .buttonStyle(HomeActionButtonStyle())
-                .disabled(store.isWriting)
-                .accessibilityLabel("搜索地址")
-                .accessibilityIdentifier("footprint-search")
-                locationAction
-            }
-        }
-        .padding(.leading, 50)
-        .overlay(alignment: .topLeading) {
+        HStack(spacing: 10) {
             Button {
                 if isPicking { cancelPicking() }
                 else { dismiss() }
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.body.weight(.semibold))
                     .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .background(.regularMaterial, in: Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(store.isWriting)
             .accessibilityLabel(isPicking ? "返回足迹地图" : "返回首页")
+            Spacer(minLength: 0)
+            Text(isPicking ? "选择位置" : "足迹地图")
+                .font(.headline)
+                .shadow(color: .black, radius: 3)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Button {
+                locationRequest = nil
+                isSearching = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .frame(width: 44, height: 44)
+                    .background(.regularMaterial, in: Circle())
+            }
+            .accessibilityLabel("搜索地址")
+            .accessibilityIdentifier("footprint-search")
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 4)
+        .buttonStyle(.plain)
+        .disabled(store.isWriting)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
     }
 
     @ViewBuilder
@@ -169,10 +186,11 @@ struct FootprintMapScreen: View {
             .accessibilityIdentifier("footprint-locate")
         } else {
             Button {
+                locationRequest = nil
                 viewport.clearSearchPin()
                 isPicking = true
             } label: {
-                Label("添加位置", systemImage: "plus")
+                Label("添加位置", systemImage: "plus").padding(8)
             }
             .buttonStyle(HomeActionButtonStyle(prominent: true))
             .disabled(store.isWriting)
@@ -182,7 +200,7 @@ struct FootprintMapScreen: View {
 
     private var crosshair: some View {
         Image(systemName: "scope")
-            .font(.system(size: 32, weight: .semibold))
+            .font(.system(size: 40, weight: .medium))
             .foregroundStyle(SpaceStyle.homeAccent)
             .shadow(color: .black.opacity(0.9), radius: 2)
             .allowsHitTesting(false)
@@ -191,17 +209,19 @@ struct FootprintMapScreen: View {
     }
 
     private var pickerActions: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 12) {
             Text("拖动或缩放地图，让准星对准要保存的位置")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             HStack(spacing: 14) {
-                Button("取消", action: cancelPicking)
+                Button(action: cancelPicking) { Text("取消").frame(maxWidth: .infinity).padding(.vertical, 5) }
                     .buttonStyle(HomeActionButtonStyle())
                     .accessibilityIdentifier("footprint-cancel-pick")
-                Button("保存位置") {
+                Button {
                     Task { await saveSelectedPosition() }
+                } label: {
+                    Text("保存位置").frame(maxWidth: .infinity).padding(.vertical, 5)
                 }
                 .buttonStyle(HomeActionButtonStyle(prominent: true))
                 .disabled(locationRequest != nil || store.isWriting)
@@ -210,10 +230,10 @@ struct FootprintMapScreen: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 9)
-        .padding(.bottom, 5)
+        .padding(.bottom, 12)
         .background(.regularMaterial, in: .rect(cornerRadius: 16))
         .padding(.horizontal, 12)
-        .padding(.bottom, 28)
+        .padding(.bottom, 32)
         .transition(.opacity)
     }
 
@@ -230,7 +250,7 @@ struct FootprintMapScreen: View {
         do {
             let coordinate = try await locator.currentPosition()
             try Task.checkCancellation()
-            guard isPicking, locationRequest == request else { return }
+            guard locationRequest == request else { return }
             viewport.center(on: coordinate)
         } catch is CancellationError {
             return
@@ -295,6 +315,7 @@ private struct FootprintSearchSheet: View {
         NavigationStack {
             List {
                 HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("输入地址或地点名称", text: $query)
                         .focused($isEditing)
                         .submitLabel(.search)
@@ -322,8 +343,9 @@ private struct FootprintSearchSheet: View {
                     }
                 }
             }
+            .spaceList()
             .navigationTitle("搜索地址")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
@@ -399,7 +421,7 @@ private struct FootprintDetail: View {
 
     init(id: UUID, hasContent: Bool) {
         self.id = id
-        _detent = State(initialValue: hasContent ? .medium : .height(220))
+        _detent = State(initialValue: hasContent ? .large : .height(306))
     }
 
     private var point: Footprint? { store.data.footprints?.first { $0.id == id } }
@@ -417,11 +439,17 @@ private struct FootprintDetail: View {
                         }
                         if !point.note.isEmpty {
                             Text(point.note)
+                                .font(.headline)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled)
                         }
-                        actions(for: point)
-                        colorButton(for: point)
+                        VStack(spacing: 0) {
+                            actions(for: point)
+                            Divider()
+                            colorButton(for: point)
+                        }
+                        .padding(.horizontal, 14)
+                        .background(.white.opacity(0.06), in: .rect(cornerRadius: 16))
                     }
                 }
                 .padding(20)
@@ -429,7 +457,7 @@ private struct FootprintDetail: View {
             }
         }
         .background(SpaceStyle.homeSurface)
-        .presentationDetents([.height(220), .medium, .large], selection: $detent)
+        .presentationDetents([.height(306), .medium, .large], selection: $detent)
         .presentationDragIndicator(.visible)
         .presentationBackground(SpaceStyle.homeSurface)
         .interactiveDismissDisabled(store.isWriting || isLoading || editing)
@@ -462,7 +490,7 @@ private struct FootprintDetail: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("已保存的位置")
-                    .font(.title3.bold())
+                    .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
                 Text(point.savedAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.subheadline)
@@ -515,19 +543,20 @@ private struct FootprintDetail: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: ids.count > 1 ? .always : .never))
-        .frame(height: 270)
+        .frame(height: 310)
     }
 
     private func actions(for point: Footprint) -> some View {
         let remaining = Footprint.maximumPhotoCount - point.photoIDs.count
-        return HStack(spacing: 10) {
+        return VStack(spacing: 0) {
             if remaining > 0 {
                 PhotosPicker(selection: $selectedPhotos, maxSelectionCount: remaining,
                              selectionBehavior: .ordered, matching: .images) {
-                    Label(isLoading ? "读取照片…" : "添加照片", systemImage: "photo")
+                    detailLabel(isLoading ? "读取照片…" : "添加照片", symbol: "photo")
                 }
-                .buttonStyle(HomeActionButtonStyle())
+                .buttonStyle(.plain)
                 .disabled(isLoading || store.isWriting)
+                Divider()
             }
             Button {
                 note = point.note
@@ -535,9 +564,9 @@ private struct FootprintDetail: View {
                 detent = .large
                 noteFocused = true
             } label: {
-                Label(point.note.isEmpty ? "添加文字" : "编辑文字", systemImage: "pencil")
+                detailLabel(point.note.isEmpty ? "添加文字" : "编辑文字", symbol: "textformat")
             }
-            .buttonStyle(HomeActionButtonStyle())
+            .buttonStyle(.plain)
             .disabled(isLoading || store.isWriting)
         }
     }
@@ -546,16 +575,25 @@ private struct FootprintDetail: View {
         Button {
             editingColor = true
         } label: {
-            HStack(spacing: 7) {
-                Circle().fill(Color(uiColor: (point.color ?? .mint).uiColor))
-                    .frame(width: 14, height: 14)
-                    .overlay { Circle().strokeBorder(.white.opacity(0.3)) }
-                    .accessibilityHidden(true)
-                Text("标记颜色")
-            }
+            detailLabel("标记颜色", symbol: "tag", color: Color(uiColor: (point.color ?? .mint).uiColor))
         }
-        .buttonStyle(HomeActionButtonStyle())
+        .buttonStyle(.plain)
         .disabled(isLoading || store.isWriting)
+    }
+
+    private func detailLabel(_ title: String, symbol: String, color: Color? = nil) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).frame(width: 24)
+            Text(title)
+            Spacer()
+            if let color {
+                RoundedRectangle(cornerRadius: 6).fill(color).frame(width: 24, height: 24)
+            }
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+        }
+        .foregroundStyle(.primary)
+        .frame(minHeight: 50)
+        .contentShape(Rectangle())
     }
 
     private var noteEditor: some View {
@@ -585,7 +623,7 @@ private struct FootprintDetail: View {
     private func finishEditing() {
         noteFocused = false
         editing = false
-        detent = point.map { $0.note.isEmpty && $0.photoIDs.isEmpty ? .height(220) : .medium } ?? .height(220)
+        detent = point.map { $0.note.isEmpty && $0.photoIDs.isEmpty ? .height(306) : .large } ?? .height(306)
     }
 
     private func loadPhotos(_ ids: [UUID]) async {
@@ -623,7 +661,7 @@ private struct FootprintDetail: View {
                 try $0.editFootprint(id) { $0.photoIDs.append(contentsOf: batch.map(\.id)) }
             }) {
                 displayedPhotoID = batch.first?.id
-                detent = .medium
+                detent = .large
             }
         } catch {
             store.report(error)
@@ -687,7 +725,7 @@ private struct FootprintColorEditor: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 6) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 3) {
                 ForEach(swatches) { swatch in
                     colorButton(swatch)
                 }
@@ -722,10 +760,10 @@ private struct FootprintColorEditor: View {
                 }
             }
         } label: {
-            RoundedRectangle(cornerRadius: 9)
+            RoundedRectangle(cornerRadius: 5)
                 .fill(Color(uiColor: swatch.color.uiColor))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 9).strokeBorder(.white.opacity(0.22))
+                    RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.22))
                 }
                 .overlay {
                     if isSelected {

@@ -24,6 +24,7 @@ struct CountdownEditor: View {
             }
             Section("时间") {
                 DatePicker("目标日期", selection: $draft.targetDate, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
                 ReminderFields(date: $draft.reminderAt, suggested: suggestedReminder)
             }
             if original != nil {
@@ -33,6 +34,7 @@ struct CountdownEditor: View {
                 }
             }
         }
+        .spaceList()
         .navigationTitle(original == nil ? "新建倒计时" : "编辑倒计时")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

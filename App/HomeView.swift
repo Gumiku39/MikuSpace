@@ -13,7 +13,13 @@ struct HomeView: View {
         var id: Self { self }
     }
 
-    var body: some View {
+    private let isPreview: Bool
+
+    init(isPreview: Bool = false) {
+        self.isPreview = isPreview
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
@@ -31,7 +37,7 @@ struct HomeView: View {
                             ForEach(modules) { module in
                                 if module != modules.first { SectionRule() }
                                 homeSection(module, now: time.date)
-                                    .padding(.vertical, 14)
+                                    .padding(.vertical, 12)
                             }
                             if modules.isEmpty {
                                 Button("在设置中显示首页模块") { destination = .settings }
@@ -44,12 +50,24 @@ struct HomeView: View {
                         .padding(.vertical, 20)
                 }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 12)
+            .padding(.horizontal, 20)
+            .padding(.top, 6)
             .padding(.bottom, 32)
             .frame(maxWidth: SpaceStyle.contentWidth)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    var body: some View {
+        if isPreview {
+            page
+        } else {
+            interactivePage
+        }
+    }
+
+    private var interactivePage: some View {
+        page
         .background { HomeBackground().ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
         .onOpenURL { url in
@@ -110,18 +128,17 @@ struct HomeView: View {
                 FootprintMap(points: points, viewport: mapPreviewViewport, isPicking: false,
                              focusedID: nil, selectedID: nil, reduceMotion: true, canMove: false,
                              move: { _, _ in false }, isPreview: true) { _ in }
-                    .frame(height: 164)
+                    .frame(height: 214)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                     .matchedTransitionSource(id: "footprint-preview", in: mapTransition)
 
                 HStack(spacing: 11) {
-                    Image(systemName: "map")
-                        .foregroundStyle(SpaceStyle.homeAccent)
                     Text("足迹地图").font(.headline).foregroundStyle(.primary)
-                    Spacer(minLength: 8)
+                    Divider().frame(height: 16)
                     Text("\(points.count) 条足迹").font(.subheadline).foregroundStyle(.secondary)
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    Spacer(minLength: 4)
+                    Image(systemName: "arrow.up.right")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(SpaceStyle.homeAccent)
                 }
@@ -130,12 +147,12 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity)
             .background(SpaceStyle.homeSurface)
-            .clipShape(.rect(cornerRadius: 16))
+            .clipShape(.rect(cornerRadius: 18))
             .overlay {
-                RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.09))
+                RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.09))
                     .allowsHitTesting(false)
             }
-            .contentShape(.rect(cornerRadius: 16))
+            .contentShape(.rect(cornerRadius: 18))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("足迹地图")
@@ -146,14 +163,14 @@ struct HomeView: View {
     private var header: some View {
         HStack(spacing: 4) {
             Text("Miku Space")
-                .font(.title.bold())
+                .font(.largeTitle.bold()).minimumScaleFactor(0.75)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             Button {
                 destination = .settings
             } label: {
                 Image(systemName: "ellipsis")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -165,7 +182,7 @@ struct HomeView: View {
                 Image(systemName: "plus")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.black)
-                    .padding(8)
+                    .padding(10)
                     .background(SpaceStyle.homeAccent, in: Circle())
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
