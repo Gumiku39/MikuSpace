@@ -14,7 +14,7 @@ struct CountdownHomeSection: View {
             HomeSectionHeader(title: "重要倒计时") {
                 if events.count > 1 {
                     Button {
-                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.32, extraBounce: 0.04)) {
                             expanded.toggle()
                         }
                     } label: {
@@ -23,25 +23,31 @@ struct CountdownHomeSection: View {
                     }
                     .buttonStyle(HomeActionButtonStyle())
                     .accessibilityLabel(expanded ? "收起倒计时" : "展开 \(events.count) 项倒计时")
+                    .sensoryFeedback(.selection, trigger: expanded)
                     .accessibilityIdentifier("home-countdown-expand")
                 }
             }
             if events.isEmpty {
                 Text("暂无临近事项").foregroundStyle(.secondary).frame(minHeight: 44)
             }
-            ForEach(visibleEvents) { event in
-                VStack(spacing: 10) {
-                    if event.id != events.first?.id { SectionRule() }
-                    Button {
-                        selected = event
-                    } label: {
-                        HomeCountdownRow(event: event, now: now)
+            VStack(spacing: 0) {
+                ForEach(visibleEvents) { event in
+                    VStack(spacing: 0) {
+                        if event.id != events.first?.id { SectionRule() }
+                        Button {
+                            selected = event
+                        } label: {
+                            HomeCountdownRow(event: event, now: now)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("home-countdown-\(event.title)")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("home-countdown-\(event.title)")
+                    .transition(.opacity)
                 }
-                .transition(.opacity)
             }
+            .background(SpaceStyle.homeSurface, in: .rect(cornerRadius: 16))
         }
         .sheet(item: $selected) { event in
             NavigationStack { CountdownDetail(id: event.id) }
@@ -68,7 +74,7 @@ private struct HomeCountdownRow: View {
             }
         }
         .foregroundStyle(.primary)
-        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -87,7 +93,7 @@ private struct HomeCountdownRow: View {
                     .monospacedDigit()
             }
             .frame(width: tileWidth, height: tileHeight)
-            .background(SpaceStyle.homeSurface, in: RoundedRectangle(cornerRadius: 9))
+            .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 9))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(date.formatted(.dateTime.month().day().locale(locale)))
             VStack(alignment: .leading, spacing: 4) {
@@ -101,7 +107,7 @@ private struct HomeCountdownRow: View {
 }
 
 struct CountdownDays: View {
-    @ScaledMetric(relativeTo: .largeTitle) private var figureSize: CGFloat = 49
+    @ScaledMetric(relativeTo: .largeTitle) private var figureSize: CGFloat = 34
     let event: Countdown
     let now: Date
     var prominent = false
@@ -148,8 +154,9 @@ struct CountdownList: View {
                 Section("已过去") { rows(past, now: now) }
             }
         }
+        .spaceList()
         .navigationTitle("倒计时记录")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("新增倒计时", systemImage: "plus") { addsCountdown = true }
@@ -166,15 +173,7 @@ struct CountdownList: View {
             NavigationLink {
                 CountdownDetail(id: event.id, showsClose: false)
             } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(event.title)
-                        Text(event.targetDate.formatted(date: .abbreviated, time: .omitted))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    CountdownDays(event: event, now: now)
-                }
+                HomeCountdownRow(event: event, now: now)
             }
         }
     }
@@ -207,6 +206,7 @@ struct CountdownDetail: View {
                         Button("添加待办", systemImage: "plus") { newTodo = true }
                     }
                 }
+                .spaceList()
                 .navigationTitle(event.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {

@@ -31,12 +31,17 @@ struct SettingsView: View {
     var body: some View {
         List {
             Section("首页") {
-                NavigationLink("模块排序与显示") { HomeLayoutEditor() }
+                NavigationLink { HomeLayoutEditor() } label: { Label("模块排序与显示", systemImage: "square.3.layers.3d") }
                     .disabled(store.loadFailed || busy)
-                NavigationLink("首页背景") { HomeBackgroundSettings() }
-                NavigationLink("倒计时记录") { CountdownList() }.disabled(store.loadFailed || busy)
-                LabeledContent("桌面小组件", value: DashboardFile.url != nil ? "可共享数据" : "未获得共享权限")
+                NavigationLink { HomeBackgroundSettings() } label: { Label("首页背景", systemImage: "photo") }
+                NavigationLink { CountdownList() } label: { Label("倒计时记录", systemImage: "calendar") }.disabled(store.loadFailed || busy)
+                LabeledContent {
+                    Text(DashboardFile.url != nil ? "可共享数据" : "未获得共享权限")
+                } label: {
+                    Label("桌面小组件", systemImage: "square.grid.2x2")
+                }
             }
+            .listRowBackground(SpaceStyle.homeSurface)
             Section("数据") {
                 Button("导出备份", systemImage: "square.and.arrow.up") {
                     Task { await prepareExport() }
@@ -49,21 +54,33 @@ struct SettingsView: View {
                 }
                 .disabled(busy)
             }
+            .listRowBackground(SpaceStyle.homeSurface)
             Section("提醒") {
-                NavigationLink("订阅续费") { SubscriptionList() }.disabled(store.loadFailed || busy)
-                LabeledContent("本地通知", value: allowsAlerts ? "已开启" : "未开启")
+                NavigationLink { SubscriptionList() } label: { Label("订阅续费", systemImage: "arrow.triangle.2.circlepath") }.disabled(store.loadFailed || busy)
+                LabeledContent {
+                    Text(allowsAlerts ? "已开启" : "未开启")
+                } label: {
+                    Label("本地通知", systemImage: "bell")
+                }
                 if !allowsAlerts {
                     Button("开启通知", systemImage: "bell") {
                         Task { await requestAlerts() }
                     }
                 }
             }
+            .listRowBackground(SpaceStyle.homeSurface)
             Section("关于") {
-                LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
+                LabeledContent {
+                    Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
+                } label: {
+                    Label("版本", systemImage: "info.circle")
+                }
             }
+            .listRowBackground(SpaceStyle.homeSurface)
         }
+        .spaceList()
         .navigationTitle("设置")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .task { allowsAlerts = await store.notifications.allowsAlerts() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { allowsAlerts = await store.notifications.allowsAlerts() } }
@@ -168,24 +185,36 @@ private struct HomeLayoutEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var layout = HomeLayout()
 
+    private func symbol(for module: HomeModule) -> String {
+        switch module {
+        case .countdowns: "timer"
+        case .todos: "checkmark.square"
+        case .footprints: "map"
+        }
+    }
+
     var body: some View {
         List {
             ForEach(layout.order) { module in
-                Toggle(module.title, isOn: Binding(
+                Toggle(isOn: Binding(
                     get: { !layout.hidden.contains(module) },
                     set: { visible in
                         if visible { layout.hidden.remove(module) }
                         else { layout.hidden.insert(module) }
                     }
-                ))
+                )) {
+                    Label(module.title, systemImage: symbol(for: module))
+                }
+                .listRowBackground(SpaceStyle.homeSurface)
             }
             .onMove { offsets, destination in
                 layout.order.move(fromOffsets: offsets, toOffset: destination)
             }
         }
         .environment(\.editMode, .constant(.active))
+        .spaceList()
         .navigationTitle("首页模块")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .onAppear { layout = store.data.homeLayout ?? HomeLayout() }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {

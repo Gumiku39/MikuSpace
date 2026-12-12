@@ -50,6 +50,7 @@ struct TodoEditor: View {
                 }
             }
         }
+        .spaceList()
         .navigationTitle(original == nil ? "新建待办" : "编辑待办")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

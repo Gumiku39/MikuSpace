@@ -1,12 +1,22 @@
 import SwiftUI
 
 enum SpaceStyle {
-    static let accent = Color(red: 0.51, green: 0.80, blue: 0.73)
-    static let homeAccent = Color(red: 0.62, green: 0.89, blue: 0.83)
-    static let homeSurface = Color(red: 0.067, green: 0.082, blue: 0.086)
-    static let separator = Color.white.opacity(0.16)
+    static let accent = Color(red: 0.659, green: 0.894, blue: 0.855)
+    static let homeAccent = accent
+    static let homeSurface = Color(red: 0.078, green: 0.09, blue: 0.098)
+    static let separator = Color.white.opacity(0.14)
     static let secondary = Color(uiColor: .secondaryLabel)
     static let contentWidth: CGFloat = 640
+}
+
+extension View {
+    func spaceList() -> some View {
+        self.scrollContentBackground(.hidden)
+            .background(Color.black)
+            .environment(\.defaultMinListRowHeight, 50)
+            .listSectionSpacing(20)
+            .tint(SpaceStyle.accent)
+    }
 }
 
 struct HomeSectionHeader<Action: View>: View {
@@ -31,7 +41,7 @@ struct HomeSectionHeader<Action: View>: View {
 
     private var heading: some View {
         Text(title)
-            .font(.title3.weight(.semibold))
+            .font(.title2.bold())
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -65,7 +75,7 @@ struct HomeActionButtonStyle: ButtonStyle {
             .padding(.vertical, 7)
             .background(prominent ? SpaceStyle.homeAccent : SpaceStyle.homeSurface, in: Capsule())
             .overlay {
-                Capsule().strokeBorder(Color.white.opacity(prominent ? 0 : 0.13))
+                Capsule().strokeBorder(Color.white.opacity(prominent ? 0 : 0.06))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -81,7 +91,7 @@ struct SectionRule: View {
     var body: some View {
         Rectangle()
             .fill(SpaceStyle.separator)
-            .frame(height: 1)
+            .frame(height: 0.6)
             .accessibilityHidden(true)
     }
 }
